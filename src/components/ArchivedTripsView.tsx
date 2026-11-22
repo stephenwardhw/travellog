@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
+  ArrowUpRight,
   Calendar,
   FileArchive,
   FileDown,
@@ -22,6 +23,7 @@ import type {
 
 interface ArchivedTripsViewProps {
   archivedTrips: TripRecord[];
+  activeTripClientId?: string | null;
   events: EventRecord[];
   bookings: BookingRecord[];
   expenses: ExpenseRecord[];
@@ -29,6 +31,7 @@ interface ArchivedTripsViewProps {
   pdfs: PdfRecord[];
   isAdmin: boolean;
   isOnline: boolean;
+  onSelectTrip: (trip: TripRecord) => void;
   onOpenReport: (trip: TripRecord) => void;
   onExportCsv: (trip: TripRecord) => void;
   onExportPdf: (trip: TripRecord) => Promise<void> | void;
@@ -38,6 +41,7 @@ interface ArchivedTripsViewProps {
 
 export const ArchivedTripsView: React.FC<ArchivedTripsViewProps> = ({
   archivedTrips,
+  activeTripClientId = null,
   events,
   bookings,
   expenses,
@@ -45,6 +49,7 @@ export const ArchivedTripsView: React.FC<ArchivedTripsViewProps> = ({
   pdfs,
   isAdmin,
   isOnline,
+  onSelectTrip,
   onOpenReport,
   onExportCsv,
   onExportPdf,
@@ -188,10 +193,14 @@ export const ArchivedTripsView: React.FC<ArchivedTripsViewProps> = ({
               ? new Date(trip.archivedAt).toLocaleDateString()
               : '';
 
+            const isSelected = activeTripClientId === trip.clientId;
+
             return (
               <article
                 key={trip.clientId}
-                className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4"
+                className={`rounded-2xl border bg-white p-5 sm:p-6 space-y-4 transition-colors ${
+                  isSelected ? 'border-teal-600 ring-1 ring-teal-600/20' : 'border-slate-200'
+                }`}
               >
                 <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                   <div className="min-w-0 space-y-1.5">
@@ -199,6 +208,12 @@ export const ArchivedTripsView: React.FC<ArchivedTripsViewProps> = ({
                       <span className="font-semibold text-amber-700">
                         Archived{archivedLabel ? ` ${archivedLabel}` : ''}
                       </span>
+                      {isSelected && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold text-teal-700">Selected</span>
+                        </>
+                      )}
                       <span aria-hidden="true">·</span>
                       <span className="inline-flex items-center gap-1">
                         <Calendar className="w-3.5 h-3.5 text-slate-400" />
@@ -243,6 +258,19 @@ export const ArchivedTripsView: React.FC<ArchivedTripsViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onSelectTrip(trip)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold min-h-[38px] whitespace-nowrap transition-colors ${
+                        isSelected
+                          ? 'border-teal-700 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                          : 'border-teal-700/30 bg-white text-teal-800 hover:bg-teal-50'
+                      }`}
+                    >
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                      {isSelected ? 'Open Trip (Selected)' : 'Select & Open'}
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => onOpenReport(trip)}

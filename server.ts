@@ -2600,8 +2600,40 @@ if (globalThis.customElements && !globalThis.customElements.get("vite-error-over
     });
   }
 
+  const emitPm2BuildMetrics = () => {
+    if (process.env.pm_id !== undefined && typeof process.send === 'function') {
+      const info = readServerBuildInfo();
+      try {
+        process.send({
+          type: 'axm:monitor',
+          data: {
+            'Build Number': {
+              value: `Build #${info.buildNumber}`,
+              type: 'metric',
+              unit: '',
+            },
+          },
+        });
+      } catch {
+        // Ignore IPC send failures cleanly
+      }
+    }
+  };
+
+  let pm2MetricsTimer: ReturnType<typeof setInterval> | null = null;
+
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`TravelLog server listening on http://0.0.0.0:${PORT}`);
+    const buildInfo = readServerBuildInfo();
+    console.log(
+      `TravelLog server listening on http://0.0.0.0:${PORT} (Build #${buildInfo.buildNumber}${
+        buildInfo.builtAt ? `, built ${buildInfo.builtAt}` : ''
+      })`
+    );
+    emitPm2BuildMetrics();
+    if (process.env.pm_id !== undefined && typeof process.send === 'function') {
+      pm2MetricsTimer = setInterval(emitPm2BuildMetrics, 15000);
+      pm2MetricsTimer.unref();
+    }
   });
 }
 

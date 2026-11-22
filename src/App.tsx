@@ -224,9 +224,11 @@ export default function App() {
     }
 
     setActiveTripClientId((prev) => {
-      const candidate = prev || savedTripId;
-      if (candidate && nonArchivedTrips.some((t) => t.clientId === candidate)) {
-        return candidate;
+      if (prev && sortedTrips.some((t) => t.clientId === prev)) {
+        return prev;
+      }
+      if (savedTripId && nonArchivedTrips.some((t) => t.clientId === savedTripId)) {
+        return savedTripId;
       }
       return nonArchivedTrips[0]?.clientId || null;
     });
@@ -350,9 +352,10 @@ export default function App() {
   const archivedTrips = useMemo(() => trips.filter((t) => Boolean(t.archivedAt)), [trips]);
 
   const activeTrip = useMemo(
-    () => activeTrips.find((t) => t.clientId === activeTripClientId) || activeTrips[0] || null,
-    [activeTrips, activeTripClientId]
+    () => trips.find((t) => t.clientId === activeTripClientId) || activeTrips[0] || null,
+    [trips, activeTrips, activeTripClientId]
   );
+  const isViewingArchivedTrip = Boolean(activeTrip?.archivedAt);
 
   const reportTrip = useMemo(
     () =>
@@ -565,8 +568,14 @@ export default function App() {
   }, [loadWeatherForTrip]);
 
   const selectActiveTrip = async (clientId: string) => {
-    setActiveTripClientId(clientId);
-    await offlineDb.setMeta('activeTripClientId', clientId);
+    setActiveTripClientId(clientId || null);
+    await offlineDb.setMeta('activeTripClientId', clientId || null);
+  };
+
+  const handleSelectArchivedTrip = (trip: TripRecord) => {
+    setActiveTripClientId(trip.clientId);
+    setView('agenda');
+    setSyncNotice(`Viewing archived trip "${trip.title}" (not listed in the active trips dropdown).`);
   };
 
   const handleSaveTrip = async (data: {
@@ -712,7 +721,9 @@ export default function App() {
       clientId: trip.clientId,
       createdAt: now,
     });
-    setSyncNotice(`Archived trip "${trip.title}". View or restore it anytime from Archived Trips.`);
+    const nextActive = activeTrips.find((t) => t.clientId !== trip.clientId) || null;
+    await selectActiveTrip(nextActive ? nextActive.clientId : '');
+    setSyncNotice(`Archived trip "${trip.title}". View or select it anytime from Archived Trips.`);
     await loadFromLocalDb();
     triggerSync();
   };
@@ -1676,16 +1687,21 @@ export default function App() {
       {/* 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
-          <a
-            href="#agenda"
-            onClick={(e) => {
-              e.preventDefault();
-              setView('agenda');
-            }}
-            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-          >
-            TravelLog
-          </a>
+          <div className="flex items-baseline gap-2.5 whitespace-nowrap shrink-0">
+            <a
+              href="#agenda"
+              onClick={(e) => {
+                e.preventDefault();
+                setView('agenda');
+              }}
+              className="font-display text-lg font-bold tracking-tight text-slate-900"
+            >
+              TravelLog
+            </a>
+            <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+              Build #{APP_BUILD_NUMBER}
+            </span>
+          </div>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
             {(
@@ -1737,24 +1753,33 @@ export default function App() {
         <div className="lg:hidden max-w-7xl mx-auto px-4 py-2.5 flex items-center gap-2">
           <select
             aria-label="Active trip"
-            value={activeTrip?.clientId || ''}
-            onChange={(e) => selectActiveTrip(e.target.value)}
+            value={isViewingArchivedTrip ? '' : activeTrip?.clientId || ''}
+            onChange={(e) => {
+              if (e.target.value) selectActiveTrip(e.target.value);
+            }}
             disabled={activeTrips.length === 0}
             className="flex-1 min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-900 focus:border-teal-700 focus:outline-none min-h-[40px]"
           >
             {activeTrips.length === 0 ? (
               <option value="">No active trips</option>
             ) : (
-              activeTrips.map((t) => (
-                <option key={t.clientId} value={t.clientId}>
-                  {t.title}
-                  {t.accessRole === 'view'
-                    ? ' (Shared · View)'
-                    : t.accessRole === 'edit'
-                    ? ' (Shared · Edit)'
-                    : ''}
-                </option>
-              ))
+              <>
+                {isViewingArchivedTrip && (
+                  <option value="" disabled>
+                    Select active trip…
+                  </option>
+                )}
+                {activeTrips.map((t) => (
+                  <option key={t.clientId} value={t.clientId}>
+                    {t.title}
+                    {t.accessRole === 'view'
+                      ? ' (Shared · View)'
+                      : t.accessRole === 'edit'
+                      ? ' (Shared · Edit)'
+                      : ''}
+                  </option>
+                ))}
+              </>
             )}
           </select>
 
@@ -1941,7 +1966,7 @@ export default function App() {
                   Import CSV
                 </button>
 
-                {activeTrip && isActiveTripOwner && (
+                {activeTrip && isActiveTripOwner && !isViewingArchivedTrip && (
                   <button
                     type="button"
                     role="menuitem"
@@ -2073,24 +2098,33 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-2.5">
             <select
               aria-label="Active trip"
-              value={activeTrip?.clientId || ''}
-              onChange={(e) => selectActiveTrip(e.target.value)}
+              value={isViewingArchivedTrip ? '' : activeTrip?.clientId || ''}
+              onChange={(e) => {
+                if (e.target.value) selectActiveTrip(e.target.value);
+              }}
               disabled={activeTrips.length === 0}
               className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 focus:border-teal-700 focus:outline-none min-h-[40px] max-w-[240px]"
             >
               {activeTrips.length === 0 ? (
                 <option value="">No active trips</option>
               ) : (
-                activeTrips.map((t) => (
-                  <option key={t.clientId} value={t.clientId}>
-                    {t.title}
-                    {t.accessRole === 'view'
-                      ? ' (Shared · View)'
-                      : t.accessRole === 'edit'
-                      ? ' (Shared · Edit)'
-                      : ''}
-                  </option>
-                ))
+                <>
+                  {isViewingArchivedTrip && (
+                    <option value="" disabled>
+                      Select active trip…
+                    </option>
+                  )}
+                  {activeTrips.map((t) => (
+                    <option key={t.clientId} value={t.clientId}>
+                      {t.title}
+                      {t.accessRole === 'view'
+                        ? ' (Shared · View)'
+                        : t.accessRole === 'edit'
+                        ? ' (Shared · Edit)'
+                        : ''}
+                    </option>
+                  ))}
+                </>
               )}
             </select>
 
@@ -2131,7 +2165,7 @@ export default function App() {
               </button>
             )}
 
-            {activeTrip && isActiveTripOwner && (
+            {activeTrip && isActiveTripOwner && !isViewingArchivedTrip && (
               <button
                 type="button"
                 onClick={() => setPendingArchiveTrip(activeTrip)}
@@ -2352,6 +2386,36 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        {isViewingArchivedTrip && activeTrip && view !== 'archived' && view !== 'admin' && (
+          <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
+            <div className="flex items-center gap-2 min-w-0">
+              <Archive className="w-4 h-4 text-amber-700 shrink-0" />
+              <span className="truncate">
+                Viewing archived trip <strong className="font-semibold">{activeTrip.title}</strong>
+                {' '}· Hidden from the active trip dropdown.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setView('archived')}
+                className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-medium text-amber-900 hover:bg-amber-100 min-h-[32px]"
+              >
+                Archived Trips
+              </button>
+              {activeTrips.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => selectActiveTrip(activeTrips[0].clientId)}
+                  className="rounded-lg bg-amber-700 px-3 py-1.5 font-semibold text-white hover:bg-amber-800 min-h-[32px]"
+                >
+                  Return to Active Trip
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {view === 'agenda' && (
           <AgendaView
             trip={activeTrip}
@@ -2465,6 +2529,7 @@ export default function App() {
         {view === 'archived' && (
           <ArchivedTripsView
             archivedTrips={archivedTrips}
+            activeTripClientId={activeTrip?.clientId || null}
             events={events}
             bookings={bookings}
             expenses={expenses}
@@ -2472,6 +2537,7 @@ export default function App() {
             pdfs={pdfs}
             isAdmin={isAdmin}
             isOnline={network.isOnline}
+            onSelectTrip={handleSelectArchivedTrip}
             onOpenReport={(trip) => {
               setReportTripClientId(trip.clientId);
               setReportModalOpen(true);
@@ -2589,7 +2655,11 @@ export default function App() {
       <CsvImportModal
         open={csvModalOpen}
         trips={activeTrips}
-        activeTripClientId={activeTrip?.clientId || null}
+        activeTripClientId={
+          !activeTrip?.archivedAt
+            ? activeTrip?.clientId || null
+            : activeTrips[0]?.clientId || null
+        }
         onClose={() => setCsvModalOpen(false)}
         onImport={handleCsvImport}
       />
