@@ -247,7 +247,15 @@ export interface AuthSession {
   user: LocalUser;
 }
 
-export type AppView = 'agenda' | 'calendar' | 'map' | 'packing' | 'budget' | 'search' | 'admin';
+export type AppView =
+  | 'agenda'
+  | 'calendar'
+  | 'map'
+  | 'packing'
+  | 'budget'
+  | 'search'
+  | 'archived'
+  | 'admin';
 
 export interface SearchMatch {
   event?: EventRecord;

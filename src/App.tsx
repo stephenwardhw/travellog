@@ -63,6 +63,7 @@ import { CartoMapView } from './components/CartoMapView';
 import { PackingChecklistView } from './components/PackingChecklistView';
 import { BudgetView } from './components/BudgetView';
 import { SearchView } from './components/SearchView';
+import { ArchivedTripsView } from './components/ArchivedTripsView';
 import { AdminUsersView } from './components/AdminUsersView';
 import { TripModal } from './components/TripModal';
 import { TripShareModal } from './components/TripShareModal';
@@ -112,6 +113,7 @@ export default function App() {
   const [archivingTripBusy, setArchivingTripBusy] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportTripClientId, setReportTripClientId] = useState<string | null>(null);
   const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -344,10 +346,19 @@ export default function App() {
   }, [session, view]);
 
   const activeTrips = useMemo(() => trips.filter((t) => !t.archivedAt), [trips]);
+  const archivedTrips = useMemo(() => trips.filter((t) => Boolean(t.archivedAt)), [trips]);
 
   const activeTrip = useMemo(
     () => activeTrips.find((t) => t.clientId === activeTripClientId) || activeTrips[0] || null,
     [activeTrips, activeTripClientId]
+  );
+
+  const reportTrip = useMemo(
+    () =>
+      reportTripClientId
+        ? trips.find((t) => t.clientId === reportTripClientId) || activeTrip
+        : activeTrip,
+    [trips, reportTripClientId, activeTrip]
   );
 
   const activeTripIds = useMemo(
@@ -392,6 +403,21 @@ export default function App() {
     if (!activeTrip) return [];
     return expenses.filter((e) => e.tripClientId === activeTrip.clientId);
   }, [expenses, activeTrip]);
+
+  const reportTripEvents = useMemo(() => {
+    if (!reportTrip) return [];
+    return events.filter((e) => e.tripClientId === reportTrip.clientId);
+  }, [events, reportTrip]);
+
+  const reportTripBookings = useMemo(() => {
+    if (!reportTrip) return [];
+    return bookings.filter((b) => b.tripClientId === reportTrip.clientId);
+  }, [bookings, reportTrip]);
+
+  const reportTripExpenses = useMemo(() => {
+    if (!reportTrip) return [];
+    return expenses.filter((e) => e.tripClientId === reportTrip.clientId);
+  }, [expenses, reportTrip]);
 
   const photosByEvent = useMemo(() => {
     const map = new Map<string, PhotoRecord[]>();
@@ -685,7 +711,30 @@ export default function App() {
       clientId: trip.clientId,
       createdAt: now,
     });
-    setSyncNotice(`Archived trip "${trip.title}". Administrators can restore or delete it in Admin.`);
+    setSyncNotice(`Archived trip "${trip.title}". View or restore it anytime from Archived Trips.`);
+    await loadFromLocalDb();
+    triggerSync();
+  };
+
+  const handleRestoreTrip = async (trip: TripRecord) => {
+    if (trip.accessRole && trip.accessRole !== 'owner') {
+      setSyncNotice('Only the trip owner can restore an archived trip.');
+      return;
+    }
+    const now = new Date().toISOString();
+    await offlineDb.putTrip({
+      ...trip,
+      archivedAt: null,
+      updatedAt: now,
+      syncStatus: 'pending',
+    });
+    await offlineDb.enqueue({
+      type: 'trip_upsert',
+      clientId: trip.clientId,
+      createdAt: now,
+    });
+    await selectActiveTrip(trip.clientId);
+    setSyncNotice(`Restored "${trip.title}" to your active trips.`);
     await loadFromLocalDb();
     triggerSync();
   };
@@ -1487,28 +1536,33 @@ export default function App() {
     setBookingDrawerOpen(true);
   };
 
-  const handleExportActiveTripCsv = () => {
-    if (!activeTrip) return;
+  const handleExportTripCsv = (targetTrip: TripRecord | null = activeTrip) => {
+    if (!targetTrip) return;
+    const tripEvents = events.filter((e) => e.tripClientId === targetTrip.clientId);
+    const tripBookings = bookings.filter((b) => b.tripClientId === targetTrip.clientId);
     const csv = buildItineraryCsv({
-      trip: activeTrip,
-      events: activeTripEvents,
-      bookings: activeTripBookings,
+      trip: targetTrip,
+      events: tripEvents,
+      bookings: tripBookings,
     });
-    const slug = slugifyTripTitle(activeTrip.title);
+    const slug = slugifyTripTitle(targetTrip.title);
     downloadTextFile(`${slug}-itinerary.csv`, csv, 'text/csv;charset=utf-8');
-    setSyncNotice(`Exported CSV itinerary for "${activeTrip.title}".`);
+    setSyncNotice(`Exported CSV itinerary for "${targetTrip.title}".`);
   };
 
-  const handleExportActiveTripPdf = async () => {
-    if (!activeTrip || !session) return;
+  const handleExportTripPdf = async (targetTrip: TripRecord | null = activeTrip) => {
+    if (!targetTrip || !session) return;
+    const tripEvents = events.filter((e) => e.tripClientId === targetTrip.clientId);
+    const tripBookings = bookings.filter((b) => b.tripClientId === targetTrip.clientId);
+    const tripExpenses = expenses.filter((e) => e.tripClientId === targetTrip.clientId);
     setExportingPdfQuick(true);
-    setSyncNotice(`Generating PDF itinerary for "${activeTrip.title}"...`);
+    setSyncNotice(`Generating PDF itinerary for "${targetTrip.title}"...`);
     try {
       const pdfBytes = await buildTripReportPdf({
-        trip: activeTrip,
-        events: activeTripEvents,
-        bookings: activeTripBookings,
-        expenses: activeTripExpenses,
+        trip: targetTrip,
+        events: tripEvents,
+        bookings: tripBookings,
+        expenses: tripExpenses,
         photosByEvent,
         photosByBooking,
         pdfsByEvent,
@@ -1516,10 +1570,10 @@ export default function App() {
         resolvePhotoImage: (photo) =>
           resolveBrowserPhotoForPdf(photo as PhotoRecord, session.token, false),
       });
-      const slug = slugifyTripTitle(activeTrip.title);
+      const slug = slugifyTripTitle(targetTrip.title);
       const copy = new Uint8Array(pdfBytes);
       downloadBlobFile(`${slug}-itinerary.pdf`, new Blob([copy], { type: 'application/pdf' }));
-      setSyncNotice(`Exported PDF itinerary for "${activeTrip.title}".`);
+      setSyncNotice(`Exported PDF itinerary for "${targetTrip.title}".`);
     } catch (err: unknown) {
       setSyncNotice(
         err instanceof Error ? err.message : 'Unable to generate PDF itinerary.'
@@ -1528,6 +1582,9 @@ export default function App() {
       setExportingPdfQuick(false);
     }
   };
+
+  const handleExportActiveTripCsv = () => handleExportTripCsv(activeTrip);
+  const handleExportActiveTripPdf = () => handleExportTripPdf(activeTrip);
 
   const handleDownloadTripBackupZip = async (
     targetClientId?: string,
@@ -1638,6 +1695,10 @@ export default function App() {
                 ['packing', 'Packing'],
                 ['budget', 'Budget'],
                 ['search', 'Search'],
+                [
+                  'archived',
+                  archivedTrips.length > 0 ? `Archived (${archivedTrips.length})` : 'Archived',
+                ],
                 ...(isAdmin ? ([['admin', 'Admin']] as const) : []),
               ] as const
             ).map(([key, label]) => (
@@ -1805,6 +1866,7 @@ export default function App() {
                     role="menuitem"
                     onClick={() => {
                       setMobileMenuOpen(false);
+                      setReportTripClientId(null);
                       setReportModalOpen(true);
                     }}
                     className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -1893,6 +1955,26 @@ export default function App() {
                   </button>
                 )}
 
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setView('archived');
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Archive className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                    Archived Trips
+                  </span>
+                  {archivedTrips.length > 0 && (
+                    <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                      {archivedTrips.length}
+                    </span>
+                  )}
+                </button>
+
                 {isAdmin && (
                   <button
                     type="button"
@@ -1904,7 +1986,7 @@ export default function App() {
                     className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
                     <Users className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                    Admin &amp; Archived Trips
+                    Admin
                   </button>
                 )}
 
@@ -2074,7 +2156,10 @@ export default function App() {
             {activeTrip && (
               <button
                 type="button"
-                onClick={() => setReportModalOpen(true)}
+                onClick={() => {
+                  setReportTripClientId(null);
+                  setReportModalOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap min-h-[40px]"
               >
                 <FileText className="w-3.5 h-3.5 text-teal-700" />
@@ -2370,6 +2455,27 @@ export default function App() {
           />
         )}
 
+        {view === 'archived' && (
+          <ArchivedTripsView
+            archivedTrips={archivedTrips}
+            events={events}
+            bookings={bookings}
+            expenses={expenses}
+            photos={photos}
+            pdfs={pdfs}
+            isAdmin={isAdmin}
+            isOnline={network.isOnline}
+            onOpenReport={(trip) => {
+              setReportTripClientId(trip.clientId);
+              setReportModalOpen(true);
+            }}
+            onExportCsv={(trip) => handleExportTripCsv(trip)}
+            onExportPdf={(trip) => handleExportTripPdf(trip)}
+            onRestoreTrip={handleRestoreTrip}
+            onDownloadBackupZip={isAdmin ? handleDownloadTripBackupZip : undefined}
+          />
+        )}
+
         {view === 'admin' && isAdmin && (
           <AdminUsersView
             token={session.token}
@@ -2446,21 +2552,26 @@ export default function App() {
 
       <TripReportModal
         open={reportModalOpen}
-        trip={activeTrip}
-        events={activeTripEvents}
-        bookings={activeTripBookings}
-        expenses={activeTripExpenses}
+        trip={reportTrip}
+        events={reportTripEvents}
+        bookings={reportTripBookings}
+        expenses={reportTripExpenses}
         photosByEvent={photosByEvent}
         photosByBooking={photosByBooking}
         pdfsByEvent={pdfsByEvent}
         pdfsByBooking={pdfsByBooking}
         authToken={session.token}
         isAdmin={isAdmin}
-        onDownloadAdminBackupZip={() => handleDownloadTripBackupZip()}
+        onDownloadAdminBackupZip={() =>
+          handleDownloadTripBackupZip(reportTrip?.clientId, reportTrip?.title)
+        }
         onOpenPhoto={(list, index, title) =>
           setLightboxState({ photos: list, initialIndex: index, title })
         }
-        onClose={() => setReportModalOpen(false)}
+        onClose={() => {
+          setReportModalOpen(false);
+          setReportTripClientId(null);
+        }}
       />
 
       <CsvImportModal

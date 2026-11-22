@@ -843,54 +843,6 @@ async function startServer() {
         }
 
         const tripSlug = slugifyTripTitle(trip.title);
-
-        const pdfReportBytes = await buildTripReportPdf({
-          trip: {
-            ...trip,
-            ownerName: owner?.name || '',
-            ownerEmail: owner?.email || '',
-          },
-          events: tripEvents,
-          bookings: tripBookings,
-          expenses: tripExpenses,
-          photosByEvent,
-          photosByBooking,
-          pdfsByEvent,
-          pdfsByBooking,
-          options: {
-            includeBookings: true,
-            includeBudget: true,
-            includeDetails: true,
-            includeJournal: true,
-            includeCoords: true,
-            includePhotos: true,
-            includePdfs: true,
-            generatedByLabel: 'TravelLog Admin Backup',
-          },
-          resolvePhotoImage: async (photo) => {
-            const candidatePaths = [photo.thumbDiskPath, photo.diskPath].filter(
-              (p): p is string => Boolean(p && p.trim())
-            );
-            for (const relPath of candidatePaths) {
-              const safePath = resolveSafeUploadPath(relPath);
-              if (!safePath || !fs.existsSync(safePath)) continue;
-              const buf = fs.readFileSync(safePath);
-              const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-              const fmt = detectImageFormatFromBytes(bytes);
-              if (fmt) {
-                return { bytes, format: fmt };
-              }
-            }
-            return null;
-          },
-        });
-
-        const itineraryCsv = buildItineraryCsv({
-          trip,
-          events: tripEvents,
-          bookings: tripBookings,
-        });
-
         const zip = new JSZip();
         const usedZipPaths = new Set<string>();
 
@@ -915,12 +867,10 @@ async function startServer() {
           return candidate;
         };
 
-        zip.file(`${tripSlug}-report.pdf`, pdfReportBytes);
-        zip.file(`${tripSlug}-itinerary.csv`, itineraryCsv);
-
         const missingFiles: string[] = [];
         const archivedPhotosMeta: Array<Record<string, unknown>> = [];
         const archivedPdfsMeta: Array<Record<string, unknown>> = [];
+        const photoZipPathByClientId = new Map<string, string>();
 
         for (const ph of tripPhotos) {
           const candidatePaths = [ph.diskPath, ph.thumbDiskPath].filter((p): p is string =>
@@ -947,6 +897,7 @@ async function startServer() {
           const zipPath = allocateUniquePath(folder, sanitizeEntryName(ph.filename, '.jpg'));
           if (fileBytes) {
             zip.file(zipPath, fileBytes);
+            photoZipPathByClientId.set(ph.clientId, zipPath);
             archivedPhotosMeta.push({
               clientId: ph.clientId,
               filename: ph.filename,
@@ -991,6 +942,58 @@ async function startServer() {
             missingFiles.push(`document: ${pd.filename} (clientId=${pd.clientId})`);
           }
         }
+
+        const pdfReportBytes = await buildTripReportPdf({
+          trip: {
+            ...trip,
+            ownerName: owner?.name || '',
+            ownerEmail: owner?.email || '',
+          },
+          events: tripEvents,
+          bookings: tripBookings,
+          expenses: tripExpenses,
+          photosByEvent,
+          photosByBooking,
+          pdfsByEvent,
+          pdfsByBooking,
+          options: {
+            includeBookings: true,
+            includeBudget: true,
+            includeDetails: true,
+            includeJournal: true,
+            includeCoords: true,
+            includePhotos: true,
+            includePdfs: true,
+            generatedByLabel: 'TravelLog Admin Backup',
+            imageCompression: 'NONE',
+          },
+          resolvePhotoImage: async (photo) => {
+            const candidatePaths = [photo.diskPath, photo.thumbDiskPath].filter(
+              (p): p is string => Boolean(p && p.trim())
+            );
+            for (const relPath of candidatePaths) {
+              const safePath = resolveSafeUploadPath(relPath);
+              if (!safePath || !fs.existsSync(safePath)) continue;
+              const buf = fs.readFileSync(safePath);
+              const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+              const fmt = detectImageFormatFromBytes(bytes);
+              if (fmt) {
+                return { bytes, format: fmt };
+              }
+            }
+            return null;
+          },
+          resolvePhotoHref: (photo) => photoZipPathByClientId.get(photo.clientId) || null,
+        });
+
+        const itineraryCsv = buildItineraryCsv({
+          trip,
+          events: tripEvents,
+          bookings: tripBookings,
+        });
+
+        zip.file(`${tripSlug}-report.pdf`, pdfReportBytes);
+        zip.file(`${tripSlug}-itinerary.csv`, itineraryCsv);
 
         const jsonPayload = {
           exportedAt: new Date().toISOString(),

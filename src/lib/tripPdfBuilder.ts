@@ -83,6 +83,7 @@ export interface PdfReportOptions {
   includePhotos?: boolean;
   includePdfs?: boolean;
   generatedByLabel?: string;
+  imageCompression?: 'NONE' | 'FAST' | 'MEDIUM' | 'SLOW';
 }
 
 export interface ResolvedPdfImage {
@@ -101,6 +102,7 @@ export interface BuildTripReportPdfInput {
   pdfsByBooking?: Map<string, PdfDocLike[]>;
   options?: PdfReportOptions;
   resolvePhotoImage?: (photo: PdfPhotoLike) => Promise<ResolvedPdfImage | null>;
+  resolvePhotoHref?: (photo: PdfPhotoLike) => string | null;
   onProgress?: (status: string) => void;
 }
 
@@ -223,6 +225,7 @@ export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promis
     includePhotos: input.options?.includePhotos ?? true,
     includePdfs: input.options?.includePdfs ?? true,
     generatedByLabel: input.options?.generatedByLabel ?? 'TravelLog',
+    imageCompression: input.options?.imageCompression ?? 'MEDIUM',
   };
 
   const trip = input.trip;
@@ -401,15 +404,25 @@ export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promis
       });
 
       const maxRowImgH = Math.max(...measured.map((m) => m.drawH));
-      const rowTotalH = maxRowImgH + 22;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.8);
+      const linkLinesByCol = measured.map((m) => {
+        const href = input.resolvePhotoHref?.(m.photo);
+        return href ? (doc.splitTextToSize(pdfSafeText(`File: ${href}`), cellW - 12) as string[]).slice(0, 2) : [];
+      });
+      const maxLinkLines = Math.max(0, ...linkLinesByCol.map((l) => l.length));
+      const boxH = maxRowImgH + 16 + maxLinkLines * 8.5 + (maxLinkLines > 0 ? 4 : 0);
+      const rowTotalH = boxH + 8;
       ensureSpace(rowTotalH);
 
       const rowStartY = y;
       measured.forEach((item, colIdx) => {
         const cellX = marginX + colIdx * (cellW + gap);
+        const photoHref = input.resolvePhotoHref?.(item.photo) || null;
+        const linkLines = linkLinesByCol[colIdx] || [];
         doc.setDrawColor(226, 232, 240);
         doc.setFillColor(248, 250, 252);
-        doc.roundedRect(cellX, rowStartY, cellW, maxRowImgH + 16, 4, 4, 'FD');
+        doc.roundedRect(cellX, rowStartY, cellW, boxH, 4, 4, 'FD');
 
         if (item.img) {
           const offsetX = cellX + (cellW - item.drawW) / 2;
@@ -423,7 +436,7 @@ export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promis
               item.drawW,
               item.drawH,
               undefined,
-              'MEDIUM'
+              opts.imageCompression
             );
           } catch {
             doc.setFont('helvetica', 'italic');
@@ -450,9 +463,22 @@ export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promis
         doc.setFontSize(7.5);
         doc.setTextColor(71, 85, 105);
         doc.text(captionText.slice(0, 52), cellX + 6, rowStartY + maxRowImgH + 12);
+
+        if (photoHref) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.8);
+          doc.setTextColor(15, 118, 110);
+          let ly = rowStartY + maxRowImgH + 22;
+          for (const line of linkLines) {
+            doc.text(line, cellX + 6, ly);
+            ly += 8.5;
+          }
+          // Link entire image + caption card cleanly to the extracted full-size relative file path
+          doc.link(cellX, rowStartY, cellW, boxH, { url: photoHref });
+        }
       });
 
-      y = rowStartY + rowTotalH + 4;
+      y = rowStartY + rowTotalH + 2;
     }
   };
 
