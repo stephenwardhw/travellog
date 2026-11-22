@@ -298,12 +298,34 @@ const pdfUpload = multer({
   limits: { fileSize: MAX_PDF_SIZE_MB * 1024 * 1024 },
 });
 
+function readServerBuildInfo(): { buildNumber: number; builtAt: string | null } {
+  try {
+    const buildInfoPath = path.resolve(process.cwd(), 'build-info.json');
+    if (fs.existsSync(buildInfoPath)) {
+      const parsed = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8')) as {
+        buildNumber?: unknown;
+        builtAt?: unknown;
+      };
+      if (typeof parsed.buildNumber === 'number' && Number.isFinite(parsed.buildNumber)) {
+        return {
+          buildNumber: parsed.buildNumber,
+          builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : null,
+        };
+      }
+    }
+  } catch {
+    // Ignore unreadable build-info.json
+  }
+  return { buildNumber: 1, builtAt: null };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    const buildInfo = readServerBuildInfo();
+    res.json({ ok: true, buildNumber: buildInfo.buildNumber, builtAt: buildInfo.builtAt });
   });
 
   app.get('/api/tiles/:s/:z/:x/:file', async (req, res) => {
@@ -897,7 +919,8 @@ async function startServer() {
           const zipPath = allocateUniquePath(folder, sanitizeEntryName(ph.filename, '.jpg'));
           if (fileBytes) {
             zip.file(zipPath, fileBytes);
-            photoZipPathByClientId.set(ph.clientId, zipPath);
+            const absoluteZipPath = `/${zipPath.replace(/^\/+/, '')}`;
+            photoZipPathByClientId.set(ph.clientId, absoluteZipPath);
             archivedPhotosMeta.push({
               clientId: ph.clientId,
               filename: ph.filename,
@@ -907,6 +930,7 @@ async function startServer() {
               eventClientId: ph.eventClientId,
               bookingClientId: ph.bookingClientId,
               zipPath,
+              absolutePath: absoluteZipPath,
             });
           } else {
             missingFiles.push(`image: ${ph.filename} (clientId=${ph.clientId})`);
@@ -937,6 +961,7 @@ async function startServer() {
               eventClientId: pd.eventClientId,
               bookingClientId: pd.bookingClientId,
               zipPath,
+              absolutePath: `/${zipPath.replace(/^\/+/, '')}`,
             });
           } else {
             missingFiles.push(`document: ${pd.filename} (clientId=${pd.clientId})`);
@@ -966,6 +991,7 @@ async function startServer() {
             includePdfs: true,
             generatedByLabel: 'TravelLog Admin Backup',
             imageCompression: 'NONE',
+            absoluteZipPaths: true,
           },
           resolvePhotoImage: async (photo) => {
             const candidatePaths = [photo.diskPath, photo.thumbDiskPath].filter(

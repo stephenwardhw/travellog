@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Compass, Eye, EyeOff, FileSearch, Lock, ShieldCheck, Wifi } from 'lucide-react';
+import { APP_BUILD_NUMBER } from '../lib/buildInfo';
 import { PWAInstallButton } from './PWAInstallButton';
 import type { AuthSession } from '../types/journal';
 
@@ -62,7 +63,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
           <span className="font-display text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
             TravelLog
           </span>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-4 shrink-0">
+            <span className="text-xs font-medium text-slate-500 tabular-nums">
+              Build #{APP_BUILD_NUMBER}
+            </span>
             <PWAInstallButton />
           </div>
         </div>
@@ -219,6 +223,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
           </div>
         </div>
       </main>
+
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="max-w-6xl mx-auto px-6 py-3 flex items-center justify-between text-xs text-slate-500 tabular-nums">
+          <span>TravelLog</span>
+          <span>Build #{APP_BUILD_NUMBER}</span>
+        </div>
+      </footer>
     </div>
   );
 };

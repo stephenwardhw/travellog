@@ -1,11 +1,61 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+const BUILD_INFO_PATH = path.resolve(__dirname, 'build-info.json');
+let buildIncrementedThisRun = false;
+
+function readAndUpdateBuildInfo(shouldIncrement: boolean): {
+  buildNumber: number;
+  builtAt: string;
+} {
+  let currentNumber = 0;
+  let builtAt = new Date().toISOString();
+
+  try {
+    if (fs.existsSync(BUILD_INFO_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(BUILD_INFO_PATH, 'utf8')) as {
+        buildNumber?: unknown;
+        builtAt?: unknown;
+      };
+      if (typeof parsed.buildNumber === 'number' && Number.isFinite(parsed.buildNumber)) {
+        currentNumber = parsed.buildNumber;
+      }
+      if (typeof parsed.builtAt === 'string' && parsed.builtAt) {
+        builtAt = parsed.builtAt;
+      }
+    }
+  } catch {
+    // Recover safely if build-info.json is unreadable
+  }
+
+  if (shouldIncrement && !buildIncrementedThisRun) {
+    buildIncrementedThisRun = true;
+    currentNumber = Math.max(1, currentNumber + 1);
+    builtAt = new Date().toISOString();
+    fs.writeFileSync(
+      BUILD_INFO_PATH,
+      `${JSON.stringify({ buildNumber: currentNumber, builtAt }, null, 2)}\n`,
+      'utf8'
+    );
+  } else if (currentNumber < 1) {
+    currentNumber = 1;
+  }
+
+  return { buildNumber: currentNumber, builtAt };
+}
+
+export default defineConfig(({ command }) => {
+  const buildInfo = readAndUpdateBuildInfo(command === 'build');
+
   return {
+    define: {
+      __APP_BUILD_NUMBER__: JSON.stringify(buildInfo.buildNumber),
+      __APP_BUILD_TIME__: JSON.stringify(buildInfo.builtAt),
+    },
     plugins: [
       react(),
       tailwindcss(),

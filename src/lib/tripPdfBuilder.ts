@@ -84,6 +84,7 @@ export interface PdfReportOptions {
   includePdfs?: boolean;
   generatedByLabel?: string;
   imageCompression?: 'NONE' | 'FAST' | 'MEDIUM' | 'SLOW';
+  absoluteZipPaths?: boolean;
 }
 
 export interface ResolvedPdfImage {
@@ -215,6 +216,19 @@ export function detectImageFormatFromBytes(bytes: Uint8Array): 'JPEG' | 'PNG' | 
   return null;
 }
 
+export function formatPhotoLinkHref(
+  rawHref: string | null | undefined,
+  absoluteZipPaths: boolean
+): string | null {
+  const trimmed = (rawHref || '').trim();
+  if (!trimmed) return null;
+  if (!absoluteZipPaths) return trimmed;
+  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)) {
+    return trimmed;
+  }
+  return `/${trimmed.replace(/^\/+/, '')}`;
+}
+
 export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promise<Uint8Array> {
   const opts: Required<PdfReportOptions> = {
     includeBookings: input.options?.includeBookings ?? true,
@@ -226,6 +240,7 @@ export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promis
     includePdfs: input.options?.includePdfs ?? true,
     generatedByLabel: input.options?.generatedByLabel ?? 'TravelLog',
     imageCompression: input.options?.imageCompression ?? 'MEDIUM',
+    absoluteZipPaths: input.options?.absoluteZipPaths ?? false,
   };
 
   const trip = input.trip;
@@ -406,9 +421,11 @@ export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promis
       const maxRowImgH = Math.max(...measured.map((m) => m.drawH));
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.8);
-      const linkLinesByCol = measured.map((m) => {
-        const href = input.resolvePhotoHref?.(m.photo);
-        return href ? (doc.splitTextToSize(pdfSafeText(`File: ${href}`), cellW - 12) as string[]).slice(0, 2) : [];
+      const photoHrefByCol = measured.map((m) =>
+        formatPhotoLinkHref(input.resolvePhotoHref?.(m.photo), opts.absoluteZipPaths)
+      );
+      const linkLinesByCol = photoHrefByCol.map((href) => {
+        return href ? (doc.splitTextToSize(pdfSafeText(`File: ${href}`), cellW - 12) as string[]) : [];
       });
       const maxLinkLines = Math.max(0, ...linkLinesByCol.map((l) => l.length));
       const boxH = maxRowImgH + 16 + maxLinkLines * 8.5 + (maxLinkLines > 0 ? 4 : 0);
@@ -418,7 +435,7 @@ export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promis
       const rowStartY = y;
       measured.forEach((item, colIdx) => {
         const cellX = marginX + colIdx * (cellW + gap);
-        const photoHref = input.resolvePhotoHref?.(item.photo) || null;
+        const photoHref = photoHrefByCol[colIdx] || null;
         const linkLines = linkLinesByCol[colIdx] || [];
         doc.setDrawColor(226, 232, 240);
         doc.setFillColor(248, 250, 252);
@@ -473,7 +490,7 @@ export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promis
             doc.text(line, cellX + 6, ly);
             ly += 8.5;
           }
-          // Link entire image + caption card cleanly to the extracted full-size relative file path
+          // Link entire image + caption card to its resolved archive path
           doc.link(cellX, rowStartY, cellW, boxH, { url: photoHref });
         }
       });
