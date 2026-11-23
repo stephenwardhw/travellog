@@ -84,7 +84,7 @@ export interface PdfReportOptions {
   includePdfs?: boolean;
   generatedByLabel?: string;
   imageCompression?: 'NONE' | 'FAST' | 'MEDIUM' | 'SLOW';
-  absoluteZipPaths?: boolean;
+  relativeZipPaths?: boolean;
 }
 
 export interface ResolvedPdfImage {
@@ -218,15 +218,16 @@ export function detectImageFormatFromBytes(bytes: Uint8Array): 'JPEG' | 'PNG' | 
 
 export function formatPhotoLinkHref(
   rawHref: string | null | undefined,
-  absoluteZipPaths: boolean
+  relativeZipPaths: boolean
 ): string | null {
   const trimmed = (rawHref || '').trim();
   if (!trimmed) return null;
-  if (!absoluteZipPaths) return trimmed;
+  if (!relativeZipPaths) return trimmed;
   if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)) {
     return trimmed;
   }
-  return `/${trimmed.replace(/^\/+/, '')}`;
+  const cleanRel = trimmed.replace(/^(?:\.\/|\/)+/, '');
+  return `./${cleanRel}`;
 }
 
 export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promise<Uint8Array> {
@@ -240,7 +241,7 @@ export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promis
     includePdfs: input.options?.includePdfs ?? true,
     generatedByLabel: input.options?.generatedByLabel ?? 'TravelLog',
     imageCompression: input.options?.imageCompression ?? 'MEDIUM',
-    absoluteZipPaths: input.options?.absoluteZipPaths ?? false,
+    relativeZipPaths: input.options?.relativeZipPaths ?? false,
   };
 
   const trip = input.trip;
@@ -422,7 +423,7 @@ export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promis
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.8);
       const photoHrefByCol = measured.map((m) =>
-        formatPhotoLinkHref(input.resolvePhotoHref?.(m.photo), opts.absoluteZipPaths)
+        formatPhotoLinkHref(input.resolvePhotoHref?.(m.photo), opts.relativeZipPaths)
       );
       const linkLinesByCol = photoHrefByCol.map((href) => {
         return href ? (doc.splitTextToSize(pdfSafeText(`File: ${href}`), cellW - 12) as string[]) : [];

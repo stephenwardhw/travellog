@@ -298,25 +298,33 @@ const pdfUpload = multer({
   limits: { fileSize: MAX_PDF_SIZE_MB * 1024 * 1024 },
 });
 
-function readServerBuildInfo(): { buildNumber: number; builtAt: string | null } {
+function readServerBuildInfo(): { buildNumber: number; version: string; builtAt: string | null } {
   try {
     const buildInfoPath = path.resolve(process.cwd(), 'build-info.json');
     if (fs.existsSync(buildInfoPath)) {
       const parsed = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8')) as {
         buildNumber?: unknown;
+        version?: unknown;
         builtAt?: unknown;
       };
-      if (typeof parsed.buildNumber === 'number' && Number.isFinite(parsed.buildNumber)) {
-        return {
-          buildNumber: parsed.buildNumber,
-          builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : null,
-        };
-      }
+      const buildNumber =
+        typeof parsed.buildNumber === 'number' && Number.isFinite(parsed.buildNumber)
+          ? parsed.buildNumber
+          : 1;
+      const version =
+        typeof parsed.version === 'string' && /^\d+\.\d+\.\d+$/.test(parsed.version.trim())
+          ? parsed.version.trim()
+          : `1.0.${buildNumber}`;
+      return {
+        buildNumber,
+        version,
+        builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : null,
+      };
     }
   } catch {
     // Ignore unreadable build-info.json
   }
-  return { buildNumber: 1, builtAt: null };
+  return { buildNumber: 1, version: '1.0.1', builtAt: null };
 }
 
 async function startServer() {
@@ -325,7 +333,12 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     const buildInfo = readServerBuildInfo();
-    res.json({ ok: true, buildNumber: buildInfo.buildNumber, builtAt: buildInfo.builtAt });
+    res.json({
+      ok: true,
+      version: buildInfo.version,
+      buildNumber: buildInfo.buildNumber,
+      builtAt: buildInfo.builtAt,
+    });
   });
 
   app.get('/api/tiles/:s/:z/:x/:file', async (req, res) => {
@@ -919,8 +932,8 @@ async function startServer() {
           const zipPath = allocateUniquePath(folder, sanitizeEntryName(ph.filename, '.jpg'));
           if (fileBytes) {
             zip.file(zipPath, fileBytes);
-            const absoluteZipPath = `/${zipPath.replace(/^\/+/, '')}`;
-            photoZipPathByClientId.set(ph.clientId, absoluteZipPath);
+            const relativePdfPath = `./${zipPath.replace(/^(?:\.\/|\/)+/, '')}`;
+            photoZipPathByClientId.set(ph.clientId, relativePdfPath);
             archivedPhotosMeta.push({
               clientId: ph.clientId,
               filename: ph.filename,
@@ -930,7 +943,7 @@ async function startServer() {
               eventClientId: ph.eventClientId,
               bookingClientId: ph.bookingClientId,
               zipPath,
-              absolutePath: absoluteZipPath,
+              relativePath: relativePdfPath,
             });
           } else {
             missingFiles.push(`image: ${ph.filename} (clientId=${ph.clientId})`);
@@ -961,7 +974,7 @@ async function startServer() {
               eventClientId: pd.eventClientId,
               bookingClientId: pd.bookingClientId,
               zipPath,
-              absolutePath: `/${zipPath.replace(/^\/+/, '')}`,
+              relativePath: `./${zipPath.replace(/^(?:\.\/|\/)+/, '')}`,
             });
           } else {
             missingFiles.push(`document: ${pd.filename} (clientId=${pd.clientId})`);
@@ -991,7 +1004,7 @@ async function startServer() {
             includePdfs: true,
             generatedByLabel: 'TravelLog Admin Backup',
             imageCompression: 'NONE',
-            absoluteZipPaths: true,
+            relativeZipPaths: true,
           },
           resolvePhotoImage: async (photo) => {
             const candidatePaths = [photo.diskPath, photo.thumbDiskPath].filter(
@@ -2607,8 +2620,8 @@ if (globalThis.customElements && !globalThis.customElements.get("vite-error-over
         process.send({
           type: 'axm:monitor',
           data: {
-            'Build Number': {
-              value: `Build #${info.buildNumber}`,
+            'Build Version': {
+              value: info.version,
               type: 'metric',
               unit: '',
             },
@@ -2625,7 +2638,7 @@ if (globalThis.customElements && !globalThis.customElements.get("vite-error-over
   app.listen(PORT, '0.0.0.0', () => {
     const buildInfo = readServerBuildInfo();
     console.log(
-      `TravelLog server listening on http://0.0.0.0:${PORT} (Build #${buildInfo.buildNumber}${
+      `TravelLog server listening on http://0.0.0.0:${PORT} (v${buildInfo.version}${
         buildInfo.builtAt ? `, built ${buildInfo.builtAt}` : ''
       })`
     );

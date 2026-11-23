@@ -6,23 +6,37 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const BUILD_INFO_PATH = path.resolve(__dirname, 'build-info.json');
+const PACKAGE_JSON_PATH = path.resolve(__dirname, 'package.json');
 let buildIncrementedThisRun = false;
+
+function formatBuildVersion(buildNumber: number, majorMinor = '1.0'): string {
+  return `${majorMinor}.${buildNumber}`;
+}
 
 function readAndUpdateBuildInfo(shouldIncrement: boolean): {
   buildNumber: number;
+  version: string;
   builtAt: string;
 } {
   let currentNumber = 0;
+  let majorMinor = '1.0';
   let builtAt = new Date().toISOString();
 
   try {
     if (fs.existsSync(BUILD_INFO_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(BUILD_INFO_PATH, 'utf8')) as {
         buildNumber?: unknown;
+        version?: unknown;
         builtAt?: unknown;
       };
       if (typeof parsed.buildNumber === 'number' && Number.isFinite(parsed.buildNumber)) {
         currentNumber = parsed.buildNumber;
+      }
+      if (typeof parsed.version === 'string') {
+        const match = /^(\d+\.\d+)\.\d+$/.exec(parsed.version.trim());
+        if (match && match[1] !== '0.0') {
+          majorMinor = match[1];
+        }
       }
       if (typeof parsed.builtAt === 'string' && parsed.builtAt) {
         builtAt = parsed.builtAt;
@@ -36,16 +50,34 @@ function readAndUpdateBuildInfo(shouldIncrement: boolean): {
     buildIncrementedThisRun = true;
     currentNumber = Math.max(1, currentNumber + 1);
     builtAt = new Date().toISOString();
+    const nextVersion = formatBuildVersion(currentNumber, majorMinor);
+
     fs.writeFileSync(
       BUILD_INFO_PATH,
-      `${JSON.stringify({ buildNumber: currentNumber, builtAt }, null, 2)}\n`,
+      `${JSON.stringify({ buildNumber: currentNumber, version: nextVersion, builtAt }, null, 2)}\n`,
       'utf8'
     );
+
+    try {
+      if (fs.existsSync(PACKAGE_JSON_PATH)) {
+        const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8')) as Record<
+          string,
+          unknown
+        >;
+        if (pkg.version !== nextVersion) {
+          pkg.version = nextVersion;
+          fs.writeFileSync(PACKAGE_JSON_PATH, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
+        }
+      }
+    } catch {
+      // Do not fail Vite build if package.json cannot be synced
+    }
   } else if (currentNumber < 1) {
     currentNumber = 1;
   }
 
-  return { buildNumber: currentNumber, builtAt };
+  const version = formatBuildVersion(currentNumber, majorMinor);
+  return { buildNumber: currentNumber, version, builtAt };
 }
 
 export default defineConfig(({ command }) => {
@@ -54,6 +86,7 @@ export default defineConfig(({ command }) => {
   return {
     define: {
       __APP_BUILD_NUMBER__: JSON.stringify(buildInfo.buildNumber),
+      __APP_BUILD_VERSION__: JSON.stringify(buildInfo.version),
       __APP_BUILD_TIME__: JSON.stringify(buildInfo.builtAt),
     },
     plugins: [

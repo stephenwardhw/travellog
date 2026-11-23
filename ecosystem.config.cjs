@@ -5,16 +5,23 @@ function readBuildInfo() {
   try {
     const raw = fs.readFileSync(path.resolve(__dirname, 'build-info.json'), 'utf8');
     const parsed = JSON.parse(raw);
-    if (typeof parsed.buildNumber === 'number' && Number.isFinite(parsed.buildNumber)) {
-      return {
-        buildNumber: parsed.buildNumber,
-        builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : '',
-      };
-    }
+    const buildNumber =
+      typeof parsed.buildNumber === 'number' && Number.isFinite(parsed.buildNumber)
+        ? parsed.buildNumber
+        : 1;
+    const version =
+      typeof parsed.version === 'string' && /^\d+\.\d+\.\d+$/.test(parsed.version.trim())
+        ? parsed.version.trim()
+        : `1.0.${buildNumber}`;
+    return {
+      buildNumber,
+      version,
+      builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : '',
+    };
   } catch {
     // Fallback cleanly if build-info.json does not exist yet
   }
-  return { buildNumber: 1, builtAt: '' };
+  return { buildNumber: 1, version: '1.0.1', builtAt: '' };
 }
 
 const buildInfo = readBuildInfo();
@@ -23,7 +30,7 @@ module.exports = {
   apps: [
     {
       name: 'travellog',
-      version: `build-${buildInfo.buildNumber}`,
+      version: buildInfo.version,
       cwd: __dirname,
       script: path.resolve(__dirname, 'server.ts'),
       interpreter: 'node',
@@ -38,12 +45,14 @@ module.exports = {
       env: {
         NODE_ENV: 'production',
         PORT: 3002,
+        APP_VERSION: buildInfo.version,
         APP_BUILD_NUMBER: String(buildInfo.buildNumber),
         APP_BUILD_TIME: buildInfo.builtAt,
       },
       env_development: {
         NODE_ENV: 'development',
         PORT: 3002,
+        APP_VERSION: buildInfo.version,
         APP_BUILD_NUMBER: String(buildInfo.buildNumber),
         APP_BUILD_TIME: buildInfo.builtAt,
       },

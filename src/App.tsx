@@ -28,7 +28,7 @@ import { useNetworkStatus } from './lib/network';
 import { runFullSync } from './lib/syncEngine';
 import { generateThumbnailBlob } from './lib/imageThumb';
 import { formatDayShiftLabel, shiftIsoDate } from './lib/dateShift';
-import { APP_BUILD_NUMBER } from './lib/buildInfo';
+import { APP_BUILD_VERSION } from './lib/buildInfo';
 import {
   buildItineraryCsv,
   downloadBlobFile,
@@ -1699,7 +1699,7 @@ export default function App() {
               TravelLog
             </a>
             <span className="text-[11px] font-medium text-slate-400 tabular-nums">
-              Build #{APP_BUILD_NUMBER}
+              v{APP_BUILD_VERSION}
             </span>
           </div>
 
@@ -2369,13 +2369,13 @@ export default function App() {
                     </>
                   )}
                   <span aria-hidden="true">·</span>
-                  <span>Build #{APP_BUILD_NUMBER}</span>
+                  <span>v{APP_BUILD_VERSION}</span>
                 </>
               ) : (
                 <>
                   <span>{network.connectionType}</span>
                   <span aria-hidden="true">·</span>
-                  <span>Build #{APP_BUILD_NUMBER}</span>
+                  <span>v{APP_BUILD_VERSION}</span>
                 </>
               )}
             </div>
@@ -2566,7 +2566,7 @@ export default function App() {
 
         <footer className="mt-10 pt-4 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 tabular-nums">
           <span>TravelLog</span>
-          <span>Build #{APP_BUILD_NUMBER}</span>
+          <span>v{APP_BUILD_VERSION}</span>
         </footer>
       </main>
 
