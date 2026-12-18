@@ -36,7 +36,7 @@ import {
   listUsers,
   regenerateUserIcalToken,
   updateLocalUser,
-  updateUserIcalIncludeArchived,
+  updateUserIcalPreferences,
 } from './src/db/users.ts';
 import {
   getAccessibleTripsForUser,
@@ -477,17 +477,62 @@ async function startServer() {
     res.json({ user: req.user });
   });
 
+  async function buildIcalSettingsPayload(userId: number, settings: {
+    icalToken: string;
+    includeArchived: boolean;
+    selectedTripIds: string[] | null;
+  }) {
+    const accessibleTrips = await getAccessibleTripsForUser(userId);
+    const liveTrips = accessibleTrips.filter((t) => !t.deletedAt);
+    liveTrips.sort((a, b) => {
+      const aArchived = Boolean(a.archivedAt);
+      const bArchived = Boolean(b.archivedAt);
+      if (aArchived !== bArchived) return aArchived ? 1 : -1;
+      return (b.startDate || '').localeCompare(a.startDate || '');
+    });
+
+    const availableTrips = liveTrips.map((t) => ({
+      clientId: t.clientId,
+      title: t.title,
+      destination: t.destination,
+      startDate: t.startDate,
+      endDate: t.endDate,
+      archivedAt: t.archivedAt ? new Date(t.archivedAt).toISOString() : null,
+      accessRole: t.accessRole,
+      ownerName: t.ownerName,
+      ownerEmail: t.ownerEmail,
+    }));
+
+    const liveIds = new Set(availableTrips.map((t) => t.clientId));
+    const filteredSelectedIds =
+      settings.selectedTripIds !== null
+        ? settings.selectedTripIds.filter((id) => liveIds.has(id))
+        : null;
+
+    const selectionMode: 'active' | 'all' | 'custom' =
+      filteredSelectedIds !== null
+        ? 'custom'
+        : settings.includeArchived
+        ? 'all'
+        : 'active';
+
+    return {
+      icalToken: settings.icalToken,
+      includeArchived: settings.includeArchived,
+      selectedTripIds: filteredSelectedIds,
+      selectionMode,
+      feedPath: `/api/ical/${settings.icalToken}.ics`,
+      availableTrips,
+    };
+  }
+
   app.get('/api/ical/settings', requireAuth, async (req: AuthRequest, res) => {
     try {
       const settings = await getUserIcalSettings(req.dbUserId!);
       if (!settings) {
         return res.status(404).json({ error: 'User not found.' });
       }
-      res.json({
-        icalToken: settings.icalToken,
-        includeArchived: settings.includeArchived,
-        feedPath: `/api/ical/${settings.icalToken}.ics`,
-      });
+      res.json(await buildIcalSettingsPayload(req.dbUserId!, settings));
     } catch (error) {
       console.error('Get iCal settings failed:', error);
       res.status(500).json({ error: 'Failed to load iCal subscription settings.' });
@@ -496,16 +541,50 @@ async function startServer() {
 
   app.patch('/api/ical/settings', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const includeArchived = Boolean(req.body?.includeArchived);
-      const settings = await updateUserIcalIncludeArchived(req.dbUserId!, includeArchived);
+      const body = req.body || {};
+      const userId = req.dbUserId!;
+      const accessibleTrips = await getAccessibleTripsForUser(userId);
+      const liveTrips = accessibleTrips.filter((t) => !t.deletedAt);
+      const liveByClientId = new Map(liveTrips.map((t) => [t.clientId, t]));
+
+      let nextIncludeArchived: boolean;
+      let nextSelectedTripIds: string[] | null;
+
+      if (body.mode === 'active') {
+        nextIncludeArchived = false;
+        nextSelectedTripIds = null;
+      } else if (body.mode === 'all') {
+        nextIncludeArchived = true;
+        nextSelectedTripIds = null;
+      } else if (Array.isArray(body.selectedTripIds)) {
+        const seen = new Set<string>();
+        const validated: string[] = [];
+        for (const rawId of body.selectedTripIds) {
+          if (typeof rawId !== 'string') continue;
+          const cleanId = rawId.trim();
+          if (cleanId && !seen.has(cleanId) && liveByClientId.has(cleanId)) {
+            seen.add(cleanId);
+            validated.push(cleanId);
+          }
+        }
+        nextSelectedTripIds = validated;
+        nextIncludeArchived = validated.some((id) => Boolean(liveByClientId.get(id)?.archivedAt));
+      } else if (body.selectedTripIds === null) {
+        nextIncludeArchived = Boolean(body.includeArchived);
+        nextSelectedTripIds = null;
+      } else {
+        nextIncludeArchived = Boolean(body.includeArchived);
+        nextSelectedTripIds = null;
+      }
+
+      const settings = await updateUserIcalPreferences(userId, {
+        includeArchived: nextIncludeArchived,
+        selectedTripIds: nextSelectedTripIds,
+      });
       if (!settings) {
         return res.status(404).json({ error: 'User not found.' });
       }
-      res.json({
-        icalToken: settings.icalToken,
-        includeArchived: settings.includeArchived,
-        feedPath: `/api/ical/${settings.icalToken}.ics`,
-      });
+      res.json(await buildIcalSettingsPayload(userId, settings));
     } catch (error) {
       console.error('Update iCal settings failed:', error);
       res.status(500).json({ error: 'Failed to update iCal settings.' });
@@ -518,11 +597,7 @@ async function startServer() {
       if (!settings) {
         return res.status(404).json({ error: 'User not found.' });
       }
-      res.json({
-        icalToken: settings.icalToken,
-        includeArchived: settings.includeArchived,
-        feedPath: `/api/ical/${settings.icalToken}.ics`,
-      });
+      res.json(await buildIcalSettingsPayload(req.dbUserId!, settings));
     } catch (error) {
       console.error('Regenerate iCal token failed:', error);
       res.status(500).json({ error: 'Failed to regenerate calendar subscription link.' });
@@ -539,9 +614,20 @@ async function startServer() {
       }
 
       const accessibleTrips = await getAccessibleTripsForUser(owner.userId);
-      const filteredTrips = accessibleTrips.filter(
-        (t) => !t.deletedAt && (owner.includeArchived || !t.archivedAt)
-      );
+      let filteredTrips;
+      let scopeLabel: string;
+      if (owner.selectedTripIds !== null) {
+        const selectedSet = new Set(owner.selectedTripIds);
+        filteredTrips = accessibleTrips.filter(
+          (t) => !t.deletedAt && selectedSet.has(t.clientId)
+        );
+        scopeLabel = 'Selected Trips';
+      } else {
+        filteredTrips = accessibleTrips.filter(
+          (t) => !t.deletedAt && (owner.includeArchived || !t.archivedAt)
+        );
+        scopeLabel = owner.includeArchived ? 'All Trips' : 'Active Trips';
+      }
       const tripIds = filteredTrips.map((t) => t.id);
 
       const [feedEvents, feedBookings] =
@@ -561,6 +647,7 @@ async function startServer() {
       const icsBody = buildUserItineraryIcal({
         userName: owner.name,
         includeArchived: owner.includeArchived,
+        scopeLabel,
         trips: filteredTrips,
         events: feedEvents,
         bookings: feedBookings,

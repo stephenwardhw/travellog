@@ -18,6 +18,7 @@ export const users = pgTable('users', {
   role: text('role').notNull().default('user'),
   icalToken: text('ical_token'),
   icalIncludeArchived: boolean('ical_include_archived').notNull().default(false),
+  icalTripIds: text('ical_trip_ids'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

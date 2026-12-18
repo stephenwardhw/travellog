@@ -194,6 +194,7 @@ function buildMapLinks(input: {
 export function buildUserItineraryIcal(input: {
   userName?: string | null;
   includeArchived: boolean;
+  scopeLabel?: string;
   trips: IcalTripLike[];
   events: IcalEventLike[];
   bookings: IcalBookingLike[];
@@ -201,7 +202,8 @@ export function buildUserItineraryIcal(input: {
   const nowFallbackIso = new Date().toISOString();
   const tripById = new Map<number, IcalTripLike>(input.trips.map((t) => [t.id, t]));
 
-  const scopeLabel = input.includeArchived ? 'All Trips' : 'Active Trips';
+  const scopeLabel =
+    input.scopeLabel || (input.includeArchived ? 'All Trips' : 'Active Trips');
   const calName = input.userName?.trim()
     ? `TravelLog (${input.userName.trim()} - ${scopeLabel})`
     : `TravelLog Itinerary (${scopeLabel})`;

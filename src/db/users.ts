@@ -188,10 +188,35 @@ export interface UserIcalSettingsRow {
   name: string;
   icalToken: string;
   includeArchived: boolean;
+  selectedTripIds: string[] | null;
 }
 
 function generateSecureIcalToken(): string {
   return crypto.randomBytes(24).toString('base64url');
+}
+
+function parseSelectedTripIds(raw: string | null | undefined): string[] | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!Array.isArray(parsed)) return null;
+    const seen = new Set<string>();
+    const clean: string[] = [];
+    for (const item of parsed) {
+      if (typeof item === 'string') {
+        const id = item.trim();
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          clean.push(id);
+        }
+      }
+    }
+    return clean;
+  } catch {
+    return null;
+  }
 }
 
 export async function getUserIcalSettings(userId: number): Promise<UserIcalSettingsRow | null> {
@@ -202,6 +227,7 @@ export async function getUserIcalSettings(userId: number): Promise<UserIcalSetti
         name: users.name,
         icalToken: users.icalToken,
         icalIncludeArchived: users.icalIncludeArchived,
+        icalTripIds: users.icalTripIds,
       })
       .from(users)
       .where(eq(users.id, userId))
@@ -221,9 +247,50 @@ export async function getUserIcalSettings(userId: number): Promise<UserIcalSetti
       name: row.name,
       icalToken: token,
       includeArchived: Boolean(row.icalIncludeArchived),
+      selectedTripIds: parseSelectedTripIds(row.icalTripIds),
     };
   } catch (error) {
     console.error('Database get user iCal settings failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function updateUserIcalPreferences(
+  userId: number,
+  updates: {
+    includeArchived?: boolean;
+    selectedTripIds?: string[] | null;
+  }
+): Promise<UserIcalSettingsRow | null> {
+  try {
+    const current = await getUserIcalSettings(userId);
+    if (!current) return null;
+
+    const nextIncludeArchived =
+      updates.includeArchived !== undefined
+        ? Boolean(updates.includeArchived)
+        : current.includeArchived;
+    const nextSelectedTripIds =
+      updates.selectedTripIds !== undefined
+        ? updates.selectedTripIds
+        : current.selectedTripIds;
+
+    await db
+      .update(users)
+      .set({
+        icalIncludeArchived: nextIncludeArchived,
+        icalTripIds:
+          nextSelectedTripIds === null ? null : JSON.stringify(nextSelectedTripIds),
+      })
+      .where(eq(users.id, userId));
+
+    return {
+      ...current,
+      includeArchived: nextIncludeArchived,
+      selectedTripIds: nextSelectedTripIds,
+    };
+  } catch (error) {
+    console.error('Database update iCal preferences failed:', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
   }
 }
@@ -232,23 +299,10 @@ export async function updateUserIcalIncludeArchived(
   userId: number,
   includeArchived: boolean
 ): Promise<UserIcalSettingsRow | null> {
-  try {
-    const current = await getUserIcalSettings(userId);
-    if (!current) return null;
-
-    await db
-      .update(users)
-      .set({ icalIncludeArchived: Boolean(includeArchived) })
-      .where(eq(users.id, userId));
-
-    return {
-      ...current,
-      includeArchived: Boolean(includeArchived),
-    };
-  } catch (error) {
-    console.error('Database update iCal includeArchived failed:', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
-  }
+  return updateUserIcalPreferences(userId, {
+    includeArchived: Boolean(includeArchived),
+    selectedTripIds: null,
+  });
 }
 
 export async function regenerateUserIcalToken(userId: number): Promise<UserIcalSettingsRow | null> {
@@ -282,6 +336,7 @@ export async function findUserByIcalToken(token: string): Promise<UserIcalSettin
         name: users.name,
         icalToken: users.icalToken,
         icalIncludeArchived: users.icalIncludeArchived,
+        icalTripIds: users.icalTripIds,
       })
       .from(users)
       .where(eq(users.icalToken, trimmed))
@@ -295,6 +350,7 @@ export async function findUserByIcalToken(token: string): Promise<UserIcalSettin
       name: row.name,
       icalToken: row.icalToken,
       includeArchived: Boolean(row.icalIncludeArchived),
+      selectedTripIds: parseSelectedTripIds(row.icalTripIds),
     };
   } catch (error) {
     console.error('Database find user by iCal token failed:', error);

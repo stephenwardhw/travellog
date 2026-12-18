@@ -278,9 +278,26 @@ export const DEFAULT_CALENDAR_SETTINGS: CalendarThemeSettings = {
   tripDayBg: '#dff5f2',
 };
 
+export type IcalSelectionMode = 'active' | 'all' | 'custom';
+
+export interface IcalAvailableTrip {
+  clientId: string;
+  title: string;
+  destination: string;
+  startDate: string;
+  endDate: string;
+  archivedAt: string | null;
+  accessRole: TripAccessRole;
+  ownerName: string;
+  ownerEmail: string;
+}
+
 export interface IcalSettings {
   icalToken: string;
   includeArchived: boolean;
+  selectedTripIds: string[] | null;
+  selectionMode: IcalSelectionMode;
   feedPath: string;
+  availableTrips: IcalAvailableTrip[];
 }
 
