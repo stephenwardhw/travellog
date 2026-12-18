@@ -3,6 +3,7 @@ import L from 'leaflet';
 import { BedDouble, Crosshair, Flag, MapPin, Plus, WifiOff } from 'lucide-react';
 import { useNetworkStatus } from '../lib/network';
 import { htmlToPlainText } from '../lib/htmlSanitizer';
+import { formatDuration } from '../lib/timeUtils';
 import type { BookingRecord, EventRecord, PhotoRecord, TripRecord } from '../types/journal';
 
 interface CartoMapViewProps {
@@ -215,9 +216,10 @@ export const CartoMapView: React.FC<CartoMapViewProps> = ({
 
       const metaEl = document.createElement('div');
       metaEl.className = 'text-[11px] text-slate-500';
+      const durLabel = formatDuration(ev.durationMinutes);
       metaEl.textContent = `${ev.eventDate}${ev.eventTime ? ` · ${ev.eventTime}` : ''}${
-        photoCount > 0 ? ` · ${photoCount} photo${photoCount === 1 ? '' : 's'}` : ''
-      }`;
+        durLabel ? ` · ${durLabel}` : ''
+      }${photoCount > 0 ? ` · ${photoCount} photo${photoCount === 1 ? '' : 's'}` : ''}`;
 
       const titleEl = document.createElement('div');
       titleEl.className = 'text-sm font-semibold text-slate-900';

@@ -5,6 +5,7 @@ export interface CsvTripLike {
 export interface CsvEventLike {
   eventDate: string;
   eventTime?: string | null;
+  durationMinutes?: number | null;
   location: string;
   address?: string | null;
   latitude?: number | null;
@@ -95,6 +96,7 @@ export function buildItineraryCsv(input: {
   const headers = [
     'date',
     'time',
+    'duration_minutes',
     'type',
     'location',
     'address',
@@ -116,6 +118,7 @@ export function buildItineraryCsv(input: {
       sortTime: '',
       cells: [
         bk.checkInDate || '',
+        '',
         '',
         'Stay',
         bk.name || '',
@@ -139,6 +142,7 @@ export function buildItineraryCsv(input: {
       cells: [
         ev.eventDate || '',
         ev.eventTime || '',
+        ev.durationMinutes != null && ev.durationMinutes > 0 ? String(ev.durationMinutes) : '',
         'Stop',
         ev.location || '',
         ev.address || '',

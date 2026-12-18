@@ -64,6 +64,7 @@ export interface EventRecord {
   tripClientId: string;
   eventDate: string; // YYYY-MM-DD
   eventTime: string;
+  durationMinutes?: number | null;
   location: string;
   address?: string;
   latitude: number | null;
@@ -276,3 +277,10 @@ export const DEFAULT_CALENDAR_SETTINGS: CalendarThemeSettings = {
   eventDayBg: '#fef3c7',
   tripDayBg: '#dff5f2',
 };
+
+export interface IcalSettings {
+  icalToken: string;
+  includeArchived: boolean;
+  feedPath: string;
+}
+

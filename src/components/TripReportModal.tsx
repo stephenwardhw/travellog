@@ -24,6 +24,7 @@ import {
   slugifyTripTitle,
 } from '../lib/csvExporter';
 import { buildTripReportPdf } from '../lib/tripPdfBuilder';
+import { computeEndTimeHHMM, formatDuration } from '../lib/timeUtils';
 import { formatMoney } from './BudgetView';
 import type {
   BookingRecord,
@@ -510,10 +511,23 @@ export const TripReportModal: React.FC<TripReportModalProps> = ({
                       .join(' · ')}</div>`
                   : '';
 
+              const durLabel = formatDuration(ev.durationMinutes);
+              let stopTimeText = ev.eventTime || 'All day';
+              if (durLabel) {
+                if (ev.eventTime) {
+                  const endInfo = computeEndTimeHHMM(ev.eventTime, ev.durationMinutes!);
+                  stopTimeText = endInfo
+                    ? `${ev.eventTime} – ${endInfo.endTime}${endInfo.dayOffset > 0 ? ` (+${endInfo.dayOffset}d)` : ''} · ${durLabel}`
+                    : `${ev.eventTime} · ${durLabel}`;
+                } else {
+                  stopTimeText = `All day · ${durLabel}`;
+                }
+              }
+
               return `
                 <article class="stop">
                   <div class="stop-meta">
-                    <span class="stop-time">${escapeHtml(ev.eventTime || 'All day')}</span>
+                    <span class="stop-time">${escapeHtml(stopTimeText)}</span>
                     ${
                       includeCoords && ev.latitude !== null && ev.longitude !== null
                         ? `<span class="stop-coords">${ev.latitude.toFixed(5)}, ${ev.longitude.toFixed(5)}</span>`
@@ -1268,7 +1282,22 @@ export const TripReportModal: React.FC<TripReportModalProps> = ({
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 tabular-nums">
                               <span className="font-semibold text-teal-800">
-                                {ev.eventTime || 'All day'}
+                                {(() => {
+                                  const dur = formatDuration(ev.durationMinutes);
+                                  if (!dur) return ev.eventTime || 'All day';
+                                  if (ev.eventTime) {
+                                    const end = computeEndTimeHHMM(
+                                      ev.eventTime,
+                                      ev.durationMinutes!
+                                    );
+                                    return end
+                                      ? `${ev.eventTime} – ${end.endTime}${
+                                          end.dayOffset > 0 ? ` (+${end.dayOffset}d)` : ''
+                                        } · ${dur}`
+                                      : `${ev.eventTime} · ${dur}`;
+                                  }
+                                  return `All day · ${dur}`;
+                                })()}
                               </span>
                               {includeCoords && ev.latitude !== null && ev.longitude !== null && (
                                 <span>

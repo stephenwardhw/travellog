@@ -1,6 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BedDouble, CheckCircle2, ChevronLeft, ChevronRight, Clock, Plus } from 'lucide-react';
+import {
+  BedDouble,
+  CalendarSync,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Plus,
+} from 'lucide-react';
 import { htmlToPlainText } from '../lib/htmlSanitizer';
+import { computeEndTimeHHMM, formatDuration } from '../lib/timeUtils';
 import {
   DEFAULT_CALENDAR_SETTINGS,
   type BookingRecord,
@@ -19,6 +28,7 @@ interface CalendarViewProps {
   onAddStop: (date: string) => void;
   onSelectBooking?: (booking: BookingRecord) => void;
   onAddBooking?: (date: string) => void;
+  onOpenIcalSettings?: () => void;
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -63,6 +73,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onAddStop,
   onSelectBooking,
   onAddBooking,
+  onOpenIcalSettings,
 }) => {
   const initialDate = useMemo(() => {
     const ref =
@@ -183,7 +194,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {onOpenIcalSettings && (
+            <button
+              type="button"
+              onClick={onOpenIcalSettings}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100 whitespace-nowrap min-h-[40px]"
+            >
+              <CalendarSync className="w-3.5 h-3.5 text-teal-700" />
+              Subscribe iCal
+            </button>
+          )}
+
           {trip && (
             <button
               type="button"
@@ -352,21 +374,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       );
                     })}
 
-                    {dayEvents.slice(0, dayBookings.length > 0 ? 1 : 2).map((ev) => (
-                      <button
-                        key={ev.clientId}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectEvent(ev);
-                        }}
-                        className="w-full text-left truncate rounded px-1.5 py-0.5 text-[11px] font-medium bg-teal-700 text-white hover:bg-teal-800"
-                        title={ev.location}
-                      >
-                        {ev.eventTime ? `${ev.eventTime} ` : ''}
-                        {ev.location}
-                      </button>
-                    ))}
+                    {dayEvents.slice(0, dayBookings.length > 0 ? 1 : 2).map((ev) => {
+                      const dur = formatDuration(ev.durationMinutes);
+                      return (
+                        <button
+                          key={ev.clientId}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectEvent(ev);
+                          }}
+                          className="w-full text-left truncate rounded px-1.5 py-0.5 text-[11px] font-medium bg-teal-700 text-white hover:bg-teal-800"
+                          title={`${ev.eventTime ? `${ev.eventTime} ` : ''}${ev.location}${dur ? ` (${dur})` : ''}`}
+                        >
+                          {ev.eventTime ? `${ev.eventTime} ` : ''}
+                          {ev.location}
+                        </button>
+                      );
+                    })}
 
                     {dayEvents.length + dayBookings.length > 2 && (
                       <span
@@ -543,7 +568,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       className="w-full text-left py-3 first:pt-0 last:pb-0 hover:text-teal-800 transition-colors"
                     >
                       <p className="text-xs text-slate-500 tabular-nums">
-                        {ev.eventTime || 'All day'}
+                        {(() => {
+                          const dur = formatDuration(ev.durationMinutes);
+                          if (!dur) return ev.eventTime || 'All day';
+                          if (ev.eventTime) {
+                            const end = computeEndTimeHHMM(ev.eventTime, ev.durationMinutes!);
+                            return end
+                              ? `${ev.eventTime}–${end.endTime}${end.dayOffset > 0 ? ` (+${end.dayOffset}d)` : ''} · ${dur}`
+                              : `${ev.eventTime} · ${dur}`;
+                          }
+                          return `All day · ${dur}`;
+                        })()}
                       </p>
                       <p className="text-sm font-semibold text-slate-900 mt-0.5">{ev.location}</p>
                       {preview && (

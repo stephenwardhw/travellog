@@ -12,6 +12,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { ensureDisplayHtml, sanitizeHtml } from '../lib/htmlSanitizer';
+import { computeEndTimeHHMM, formatDuration } from '../lib/timeUtils';
 import { WeatherForecastStrip } from './WeatherForecastStrip';
 import type {
   BookingRecord,
@@ -517,7 +518,19 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                       >
                         <div className="min-w-0 flex-1 space-y-1.5">
                           <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums flex-wrap">
-                            <span>{ev.eventTime || 'All day'}</span>
+                            <span>
+                              {(() => {
+                                const dur = formatDuration(ev.durationMinutes);
+                                if (!dur) return ev.eventTime || 'All day';
+                                if (ev.eventTime) {
+                                  const end = computeEndTimeHHMM(ev.eventTime, ev.durationMinutes!);
+                                  return end
+                                    ? `${ev.eventTime}–${end.endTime}${end.dayOffset > 0 ? ` (+${end.dayOffset}d)` : ''} · ${dur}`
+                                    : `${ev.eventTime} · ${dur}`;
+                                }
+                                return `All day · ${dur}`;
+                              })()}
+                            </span>
                             {ev.latitude !== null && ev.longitude !== null && (
                               <>
                                 <span aria-hidden="true">·</span>

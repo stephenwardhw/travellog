@@ -18,6 +18,13 @@ import { RichTextEditor } from './RichTextEditor';
 import { MiniCartoMap } from './MiniCartoMap';
 import { ConfirmDialog } from './ConfirmDialog';
 import { TimeInputField } from './TimeInputField';
+import {
+  computeEndTimeHHMM,
+  formatDuration,
+  formatTimeForMode,
+  getStoredTimeFormat,
+  normalizeDurationMinutes,
+} from '../lib/timeUtils';
 import type { EventRecord, PdfRecord, PhotoRecord } from '../types/journal';
 
 interface GeocodeCandidate {
@@ -40,6 +47,7 @@ interface EventDetailDrawerProps {
       clientId?: string;
       eventDate: string;
       eventTime: string;
+      durationMinutes: number | null;
       location: string;
       address: string;
       latitude: number | null;
@@ -154,6 +162,8 @@ export const EventDetailDrawer: React.FC<EventDetailDrawerProps> = ({
   const [address, setAddress] = useState('');
   const [eventDate, setEventDate] = useState(today);
   const [eventTime, setEventTime] = useState('');
+  const [durationHours, setDurationHours] = useState('');
+  const [durationMins, setDurationMins] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [details, setDetails] = useState('');
@@ -182,6 +192,16 @@ export const EventDetailDrawer: React.FC<EventDetailDrawerProps> = ({
     setAddress(event?.address || '');
     setEventDate(event?.eventDate || defaultDate || today);
     setEventTime(event?.eventTime || '');
+    const initialDur = normalizeDurationMinutes(event?.durationMinutes);
+    if (initialDur) {
+      const h = Math.floor(initialDur / 60);
+      const m = initialDur % 60;
+      setDurationHours(h > 0 ? String(h) : '');
+      setDurationMins(m > 0 ? String(m) : '');
+    } else {
+      setDurationHours('');
+      setDurationMins('');
+    }
     setLatitude(
       event?.latitude !== null && event?.latitude !== undefined
         ? String(event.latitude)
@@ -208,6 +228,25 @@ export const EventDetailDrawer: React.FC<EventDetailDrawerProps> = ({
 
   if (!open) return null;
 
+  const totalDurationMinutes = (() => {
+    const h = durationHours.trim() === '' ? 0 : Math.max(0, Math.trunc(Number(durationHours) || 0));
+    const m = durationMins.trim() === '' ? 0 : Math.max(0, Math.trunc(Number(durationMins) || 0));
+    return normalizeDurationMinutes(h * 60 + m);
+  })();
+
+  const applyDurationPreset = (mins: number | null) => {
+    const clean = normalizeDurationMinutes(mins);
+    if (!clean) {
+      setDurationHours('');
+      setDurationMins('');
+      return;
+    }
+    const h = Math.floor(clean / 60);
+    const m = clean % 60;
+    setDurationHours(h > 0 ? String(h) : '');
+    setDurationMins(m > 0 ? String(m) : '');
+  };
+
   const persistCurrentEvent = async (): Promise<EventRecord> => {
     if (!location.trim()) {
       throw new Error('Location name is required before saving or attaching files.');
@@ -218,6 +257,7 @@ export const EventDetailDrawer: React.FC<EventDetailDrawerProps> = ({
       clientId: event?.clientId,
       eventDate,
       eventTime: eventTime.trim(),
+      durationMinutes: totalDurationMinutes,
       location: location.trim(),
       address: address.trim(),
       latitude: lat !== null && Number.isFinite(lat) ? lat : null,
@@ -487,6 +527,103 @@ export const EventDetailDrawer: React.FC<EventDetailDrawerProps> = ({
                 disabled={readOnly}
                 label="Time (optional)"
               />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Duration (optional)
+                </label>
+                {totalDurationMinutes && (
+                  <span className="text-[11px] font-medium text-teal-800 tabular-nums">
+                    {(() => {
+                      const durStr = formatDuration(totalDurationMinutes);
+                      if (eventTime) {
+                        const endInfo = computeEndTimeHHMM(eventTime, totalDurationMinutes);
+                        if (endInfo) {
+                          const mode = getStoredTimeFormat();
+                          return `${durStr} · Ends ${formatTimeForMode(endInfo.endTime, mode)}${
+                            endInfo.dayOffset > 0 ? ` (+${endInfo.dayOffset}d)` : ''
+                          }`;
+                        }
+                      }
+                      return durStr;
+                    })()}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    max={720}
+                    inputMode="numeric"
+                    value={durationHours}
+                    onChange={(e) => setDurationHours(e.target.value)}
+                    placeholder="0"
+                    disabled={readOnly}
+                    aria-label="Duration hours"
+                    className="w-16 rounded-lg border border-slate-300 px-2.5 py-2 text-sm text-slate-900 tabular-nums text-center focus:border-teal-700 focus:outline-none disabled:bg-slate-50"
+                  />
+                  <span className="text-xs text-slate-500">hr</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    max={59}
+                    inputMode="numeric"
+                    value={durationMins}
+                    onChange={(e) => setDurationMins(e.target.value)}
+                    placeholder="0"
+                    disabled={readOnly}
+                    aria-label="Duration minutes"
+                    className="w-16 rounded-lg border border-slate-300 px-2.5 py-2 text-sm text-slate-900 tabular-nums text-center focus:border-teal-700 focus:outline-none disabled:bg-slate-50"
+                  />
+                  <span className="text-xs text-slate-500">min</span>
+                </div>
+
+                {!readOnly && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        [30, '30m'],
+                        [60, '1h'],
+                        [90, '1.5h'],
+                        [120, '2h'],
+                        [180, '3h'],
+                      ] as const
+                    ).map(([mins, label]) => {
+                      const active = totalDurationMinutes === mins;
+                      return (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() => applyDurationPreset(mins)}
+                          className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                            active
+                              ? 'border-teal-700 bg-teal-50 text-teal-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                    {totalDurationMinutes !== null && (
+                      <button
+                        type="button"
+                        onClick={() => applyDurationPreset(null)}
+                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-50"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="space-y-3">

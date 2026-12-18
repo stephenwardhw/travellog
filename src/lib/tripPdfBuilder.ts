@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { computeEndTimeHHMM, formatDuration } from './timeUtils';
 
 export interface PdfTripLike {
   clientId: string;
@@ -24,6 +25,7 @@ export interface PdfEventLike {
   clientId: string;
   eventDate: string;
   eventTime?: string | null;
+  durationMinutes?: number | null;
   location: string;
   address?: string | null;
   latitude?: number | null;
@@ -811,7 +813,19 @@ export async function buildTripReportPdf(input: BuildTripReportPdfInput): Promis
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
         doc.setTextColor(15, 118, 110);
-        doc.text(pdfSafeText(ev.eventTime || 'All day'), marginX + 10, y + 11.5);
+        const durLabel = formatDuration(ev.durationMinutes);
+        let timeStripLabel = ev.eventTime || 'All day';
+        if (durLabel) {
+          if (ev.eventTime) {
+            const end = computeEndTimeHHMM(ev.eventTime, ev.durationMinutes!);
+            timeStripLabel = end
+              ? `${ev.eventTime} -> ${end.endTime}${end.dayOffset > 0 ? ` (+${end.dayOffset}d)` : ''}  |  ${durLabel}`
+              : `${ev.eventTime}  |  ${durLabel}`;
+          } else {
+            timeStripLabel = `All day  |  ${durLabel}`;
+          }
+        }
+        doc.text(pdfSafeText(timeStripLabel), marginX + 10, y + 11.5);
 
         if (opts.includeCoords && ev.latitude != null && ev.longitude != null) {
           doc.setFont('helvetica', 'normal');

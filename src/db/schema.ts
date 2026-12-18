@@ -16,6 +16,8 @@ export const users = pgTable('users', {
   name: text('name').notNull().default(''),
   passwordHash: text('password_hash').notNull().default(''),
   role: text('role').notNull().default('user'),
+  icalToken: text('ical_token'),
+  icalIncludeArchived: boolean('ical_include_archived').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -56,6 +58,7 @@ export const events = pgTable('events', {
     .notNull(),
   eventDate: text('event_date').notNull(),
   eventTime: text('event_time').notNull().default(''),
+  durationMinutes: integer('duration_minutes'),
   location: text('location').notNull(),
   address: text('address').notNull().default(''),
   latitude: doublePrecision('latitude'),

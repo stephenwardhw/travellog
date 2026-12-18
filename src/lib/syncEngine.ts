@@ -344,6 +344,7 @@ export async function runFullSync(token: string, wifiOnlySync: boolean): Promise
           tripClientId: remoteEvent.tripClientId,
           eventDate: remoteEvent.eventDate,
           eventTime: remoteEvent.eventTime,
+          durationMinutes: remoteEvent.durationMinutes ?? null,
           location: remoteEvent.location,
           address: remoteEvent.address || '',
           latitude: remoteEvent.latitude,

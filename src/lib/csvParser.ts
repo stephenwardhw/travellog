@@ -1,8 +1,9 @@
-import { parseFlexibleTime } from './timeUtils';
+import { parseDurationToMinutes, parseFlexibleTime } from './timeUtils';
 
 export interface ParsedCsvStop {
   eventDate: string;
   eventTime: string;
+  durationMinutes: number | null;
   location: string;
   latitude: number | null;
   longitude: number | null;
@@ -123,6 +124,7 @@ export function parseItineraryCsv(csvText: string): CsvParseResult {
   const lngIdx = findIndex(['longitude', 'lng', 'lon', 'long']);
   const detailsIdx = findIndex(['details', 'notes', 'description', 'memo', 'itinerary']);
   const timeIdx = findIndex(['time', 'eventtime', 'event_time', 'starttime']);
+  const durationIdx = findIndex(['durationminutes', 'duration_minutes', 'duration', 'durationmins', 'length']);
 
   if (dateIdx === -1 || locationIdx === -1) {
     return {
@@ -162,10 +164,16 @@ export function parseItineraryCsv(csvText: string): CsvParseResult {
 
     const rawTime = timeIdx !== -1 ? (cols[timeIdx] || '').trim() : '';
     const parsedTime = rawTime ? parseFlexibleTime(rawTime, '24h') : '';
+    const rawDuration = durationIdx !== -1 ? (cols[durationIdx] || '').trim() : '';
+    const parsedDuration = rawDuration ? parseDurationToMinutes(rawDuration) : null;
+    if (rawDuration && parsedDuration === null) {
+      warnings.push(`Row ${i + 1} (${rawLocation}): Ignored unrecognized duration "${rawDuration}".`);
+    }
 
     rows.push({
       eventDate: normalizedDate,
       eventTime: parsedTime !== null ? parsedTime : rawTime,
+      durationMinutes: parsedDuration,
       location: rawLocation.trim(),
       latitude: lat,
       longitude: lng,
@@ -176,9 +184,9 @@ export function parseItineraryCsv(csvText: string): CsvParseResult {
   return { rows, warnings };
 }
 
-export const SAMPLE_ITINERARY_CSV = `date,time,location,latitude,longitude,details
-2026-11-16,09:00,Tokyo Station & Marunouchi,35.6812,139.7671,Pick up JR Rail Pass and store luggage before walking the Imperial Palace outer gardens.
-2026-11-17,10:30,Kyoto Nishiki Market,35.0050,135.7649,Arrive on morning Shinkansen. Lunch tasting tour along Nishiki-dori.
-2026-11-18,07:15,Arashiyama Bamboo Grove,35.0168,135.6713,Early morning walk before crowds; afternoon boat ride along Katsura River.
-2026-11-19,14:00,Naoshima Art House Project,34.4605,133.9956,Ferry from Uno Port; visit Chichu Art Museum and Benesse House.
+export const SAMPLE_ITINERARY_CSV = `date,time,duration_minutes,location,latitude,longitude,details
+2026-11-16,09:00,90,Tokyo Station & Marunouchi,35.6812,139.7671,Pick up JR Rail Pass and store luggage before walking the Imperial Palace outer gardens.
+2026-11-17,10:30,120,Kyoto Nishiki Market,35.0050,135.7649,Arrive on morning Shinkansen. Lunch tasting tour along Nishiki-dori.
+2026-11-18,07:15,150,Arashiyama Bamboo Grove,35.0168,135.6713,Early morning walk before crowds; afternoon boat ride along Katsura River.
+2026-11-19,14:00,180,Naoshima Art House Project,34.4605,133.9956,Ferry from Uno Port; visit Chichu Art Museum and Benesse House.
 `;

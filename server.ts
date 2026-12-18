@@ -7,6 +7,8 @@ import JSZip from 'jszip';
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import { buildItineraryCsv, slugifyTripTitle } from './src/lib/csvExporter.ts';
+import { buildUserItineraryIcal } from './src/lib/icalBuilder.ts';
+import { normalizeDurationMinutes } from './src/lib/timeUtils.ts';
 import { buildTripReportPdf, detectImageFormatFromBytes } from './src/lib/tripPdfBuilder.ts';
 import {
   appSettings,
@@ -27,10 +29,14 @@ import {
   createLocalUser,
   deleteLocalUser,
   findUserByEmail,
+  findUserByIcalToken,
   findUserById,
+  getUserIcalSettings,
   hasConfiguredAdmin,
   listUsers,
+  regenerateUserIcalToken,
   updateLocalUser,
+  updateUserIcalIncludeArchived,
 } from './src/db/users.ts';
 import {
   getAccessibleTripsForUser,
@@ -469,6 +475,105 @@ async function startServer() {
 
   app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
     res.json({ user: req.user });
+  });
+
+  app.get('/api/ical/settings', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const settings = await getUserIcalSettings(req.dbUserId!);
+      if (!settings) {
+        return res.status(404).json({ error: 'User not found.' });
+      }
+      res.json({
+        icalToken: settings.icalToken,
+        includeArchived: settings.includeArchived,
+        feedPath: `/api/ical/${settings.icalToken}.ics`,
+      });
+    } catch (error) {
+      console.error('Get iCal settings failed:', error);
+      res.status(500).json({ error: 'Failed to load iCal subscription settings.' });
+    }
+  });
+
+  app.patch('/api/ical/settings', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const includeArchived = Boolean(req.body?.includeArchived);
+      const settings = await updateUserIcalIncludeArchived(req.dbUserId!, includeArchived);
+      if (!settings) {
+        return res.status(404).json({ error: 'User not found.' });
+      }
+      res.json({
+        icalToken: settings.icalToken,
+        includeArchived: settings.includeArchived,
+        feedPath: `/api/ical/${settings.icalToken}.ics`,
+      });
+    } catch (error) {
+      console.error('Update iCal settings failed:', error);
+      res.status(500).json({ error: 'Failed to update iCal settings.' });
+    }
+  });
+
+  app.post('/api/ical/regenerate', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const settings = await regenerateUserIcalToken(req.dbUserId!);
+      if (!settings) {
+        return res.status(404).json({ error: 'User not found.' });
+      }
+      res.json({
+        icalToken: settings.icalToken,
+        includeArchived: settings.includeArchived,
+        feedPath: `/api/ical/${settings.icalToken}.ics`,
+      });
+    } catch (error) {
+      console.error('Regenerate iCal token failed:', error);
+      res.status(500).json({ error: 'Failed to regenerate calendar subscription link.' });
+    }
+  });
+
+  app.get('/api/ical/:token', async (req, res) => {
+    try {
+      const rawParam = String(req.params.token || '').trim();
+      const cleanToken = rawParam.replace(/\.ics$/i, '');
+      const owner = await findUserByIcalToken(cleanToken);
+      if (!owner) {
+        return res.status(404).type('text/plain').send('Calendar feed not found.');
+      }
+
+      const accessibleTrips = await getAccessibleTripsForUser(owner.userId);
+      const filteredTrips = accessibleTrips.filter(
+        (t) => !t.deletedAt && (owner.includeArchived || !t.archivedAt)
+      );
+      const tripIds = filteredTrips.map((t) => t.id);
+
+      const [feedEvents, feedBookings] =
+        tripIds.length > 0
+          ? await Promise.all([
+              db
+                .select()
+                .from(events)
+                .where(and(inArray(events.tripId, tripIds), isNull(events.deletedAt))),
+              db
+                .select()
+                .from(bookings)
+                .where(and(inArray(bookings.tripId, tripIds), isNull(bookings.deletedAt))),
+            ])
+          : [[], []];
+
+      const icsBody = buildUserItineraryIcal({
+        userName: owner.name,
+        includeArchived: owner.includeArchived,
+        trips: filteredTrips,
+        events: feedEvents,
+        bookings: feedBookings,
+      });
+
+      res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+      res.setHeader('Content-Disposition', 'inline; filename="travellog-itinerary.ics"');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.send(icsBody);
+    } catch (error) {
+      console.error('Generate iCal feed failed:', error);
+      res.status(500).type('text/plain').send('Failed to generate calendar feed.');
+    }
   });
 
   app.get('/api/admin/users', requireAuth, requireAdmin, async (_req, res) => {
@@ -1526,6 +1631,7 @@ async function startServer() {
         tripClientId,
         eventDate,
         eventTime,
+        durationMinutes,
         location,
         address,
         latitude,
@@ -1564,6 +1670,7 @@ async function startServer() {
         latitude !== null && latitude !== undefined && latitude !== '' ? Number(latitude) : null;
       const lngNum =
         longitude !== null && longitude !== undefined && longitude !== '' ? Number(longitude) : null;
+      const cleanDuration = normalizeDurationMinutes(durationMinutes);
 
       const [saved] = await db
         .insert(events)
@@ -1574,6 +1681,7 @@ async function startServer() {
           userId,
           eventDate: String(eventDate),
           eventTime: String(eventTime || ''),
+          durationMinutes: cleanDuration,
           location: String(location),
           address: String(address || ''),
           latitude: Number.isFinite(latNum) ? latNum : null,
@@ -1590,6 +1698,7 @@ async function startServer() {
             tripId: tripAccess.trip.id,
             eventDate: String(eventDate),
             eventTime: String(eventTime || ''),
+            durationMinutes: cleanDuration,
             location: String(location),
             address: String(address || ''),
             latitude: Number.isFinite(latNum) ? latNum : null,

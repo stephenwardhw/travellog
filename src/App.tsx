@@ -3,6 +3,7 @@ import {
   Archive,
   BedDouble,
   Calendar as CalendarIcon,
+  CalendarSync,
   ChevronDown,
   Download,
   Edit3,
@@ -70,6 +71,7 @@ import { TripModal } from './components/TripModal';
 import { TripShareModal } from './components/TripShareModal';
 import { TripReportModal } from './components/TripReportModal';
 import { CsvImportModal } from './components/CsvImportModal';
+import { IcalSettingsModal } from './components/IcalSettingsModal';
 import { EventDetailDrawer } from './components/EventDetailDrawer';
 import { BookingDetailDrawer } from './components/BookingDetailDrawer';
 import { PhotoLightbox } from './components/PhotoLightbox';
@@ -116,6 +118,7 @@ export default function App() {
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportTripClientId, setReportTripClientId] = useState<string | null>(null);
   const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [icalModalOpen, setIcalModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -933,6 +936,7 @@ export default function App() {
         tripClientId: targetTripId,
         eventDate: row.eventDate,
         eventTime: row.eventTime,
+        durationMinutes: row.durationMinutes ?? null,
         location: row.location,
         address: '',
         latitude: row.latitude,
@@ -960,6 +964,7 @@ export default function App() {
     clientId?: string;
     eventDate: string;
     eventTime: string;
+    durationMinutes?: number | null;
     location: string;
     address: string;
     latitude: number | null;
@@ -1007,6 +1012,7 @@ export default function App() {
       tripClientId: effectiveTripId,
       eventDate: data.eventDate,
       eventTime: data.eventTime,
+      durationMinutes: data.durationMinutes ?? null,
       location: data.location,
       address: data.address,
       latitude: data.latitude,
@@ -2064,6 +2070,19 @@ export default function App() {
                     : 'Sync Now'}
                 </button>
 
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setIcalModalOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <CalendarSync className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                  iCal Calendar Feed
+                </button>
+
                 <PWAInstallButton
                   variant="menu-item"
                   onComplete={() => setMobileMenuOpen(false)}
@@ -2323,6 +2342,16 @@ export default function App() {
                 : 'Sync Now'}
             </button>
 
+            <button
+              type="button"
+              onClick={() => setIcalModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap min-h-[40px]"
+              title="Get your personal subscribable iCal feed link for mobile calendars"
+            >
+              <CalendarSync className="w-3.5 h-3.5 text-teal-700" />
+              iCal Feed
+            </button>
+
             <PWAInstallButton />
 
             <button
@@ -2461,6 +2490,7 @@ export default function App() {
             onAddStop={(date) => openNewStop(date)}
             onSelectBooking={openExistingBooking}
             onAddBooking={(date) => openNewBooking(date)}
+            onOpenIcalSettings={() => setIcalModalOpen(true)}
           />
         )}
 
@@ -2662,6 +2692,14 @@ export default function App() {
         }
         onClose={() => setCsvModalOpen(false)}
         onImport={handleCsvImport}
+      />
+
+      <IcalSettingsModal
+        open={icalModalOpen}
+        token={session.token}
+        isOnline={network.isOnline}
+        onUnauthorized={handleSignOut}
+        onClose={() => setIcalModalOpen(false)}
       />
 
       <EventDetailDrawer

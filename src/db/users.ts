@@ -182,3 +182,123 @@ export async function deleteLocalUser(id: number): Promise<SafeUserRow | null> {
     throw new Error('Database query failed. Please try again later.', { cause: error });
   }
 }
+
+export interface UserIcalSettingsRow {
+  userId: number;
+  name: string;
+  icalToken: string;
+  includeArchived: boolean;
+}
+
+function generateSecureIcalToken(): string {
+  return crypto.randomBytes(24).toString('base64url');
+}
+
+export async function getUserIcalSettings(userId: number): Promise<UserIcalSettingsRow | null> {
+  try {
+    const rows = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        icalToken: users.icalToken,
+        icalIncludeArchived: users.icalIncludeArchived,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) return null;
+
+    let token = row.icalToken?.trim() || '';
+    if (!token) {
+      token = generateSecureIcalToken();
+      await db.update(users).set({ icalToken: token }).where(eq(users.id, userId));
+    }
+
+    return {
+      userId: row.id,
+      name: row.name,
+      icalToken: token,
+      includeArchived: Boolean(row.icalIncludeArchived),
+    };
+  } catch (error) {
+    console.error('Database get user iCal settings failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function updateUserIcalIncludeArchived(
+  userId: number,
+  includeArchived: boolean
+): Promise<UserIcalSettingsRow | null> {
+  try {
+    const current = await getUserIcalSettings(userId);
+    if (!current) return null;
+
+    await db
+      .update(users)
+      .set({ icalIncludeArchived: Boolean(includeArchived) })
+      .where(eq(users.id, userId));
+
+    return {
+      ...current,
+      includeArchived: Boolean(includeArchived),
+    };
+  } catch (error) {
+    console.error('Database update iCal includeArchived failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function regenerateUserIcalToken(userId: number): Promise<UserIcalSettingsRow | null> {
+  try {
+    const current = await getUserIcalSettings(userId);
+    if (!current) return null;
+
+    const nextToken = generateSecureIcalToken();
+    await db.update(users).set({ icalToken: nextToken }).where(eq(users.id, userId));
+
+    return {
+      ...current,
+      icalToken: nextToken,
+    };
+  } catch (error) {
+    console.error('Database regenerate iCal token failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function findUserByIcalToken(token: string): Promise<UserIcalSettingsRow | null> {
+  try {
+    const trimmed = (token || '').trim();
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(trimmed)) {
+      return null;
+    }
+
+    const rows = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        icalToken: users.icalToken,
+        icalIncludeArchived: users.icalIncludeArchived,
+      })
+      .from(users)
+      .where(eq(users.icalToken, trimmed))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row || !row.icalToken) return null;
+
+    return {
+      userId: row.id,
+      name: row.name,
+      icalToken: row.icalToken,
+      includeArchived: Boolean(row.icalIncludeArchived),
+    };
+  } catch (error) {
+    console.error('Database find user by iCal token failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+

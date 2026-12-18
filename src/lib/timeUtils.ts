@@ -177,3 +177,108 @@ export function formatTimeForMode(hhmm: string, mode: TimeFormatMode): string {
   if (!hhmm.trim()) return '';
   return mode === '12h' ? format12Hour(hhmm) : format24Hour(hhmm);
 }
+
+export function normalizeDurationMinutes(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return null;
+  const rounded = Math.round(num);
+  if (rounded <= 0) return null;
+  return Math.min(43200, rounded); // cap at 30 days in minutes
+}
+
+export function formatDuration(minutes?: number | null): string | null {
+  const mins = normalizeDurationMinutes(minutes);
+  if (!mins) return null;
+  const hours = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hours === 0) return `${rem}m`;
+  if (rem === 0) return `${hours}h`;
+  return `${hours}h ${rem}m`;
+}
+
+export function computeEndTimeHHMM(
+  startTimeHHMM: string,
+  durationMinutes: number
+): { endTime: string; dayOffset: number } | null {
+  const parts = splitCanonicalTime(startTimeHHMM);
+  const mins = normalizeDurationMinutes(durationMinutes);
+  if (!parts || !mins) return null;
+  const totalMinutes = parts.hour24 * 60 + parts.minute + mins;
+  const dayOffset = Math.floor(totalMinutes / 1440);
+  const endMinuteOfDay = ((totalMinutes % 1440) + 1440) % 1440;
+  const endH = Math.floor(endMinuteOfDay / 60);
+  const endM = endMinuteOfDay % 60;
+  return {
+    endTime: toCanonicalTime(endH, endM),
+    dayOffset,
+  };
+}
+
+export function formatTimeAndDuration(
+  hhmm: string | null | undefined,
+  durationMinutes: number | null | undefined,
+  mode: TimeFormatMode
+): string {
+  const timeStr = hhmm ? formatTimeForMode(hhmm, mode) : '';
+  const durStr = formatDuration(durationMinutes);
+  if (timeStr && durStr) {
+    const end = computeEndTimeHHMM(hhmm!, durationMinutes!);
+    if (end) {
+      const endFormatted = formatTimeForMode(end.endTime, mode);
+      const dayTag = end.dayOffset > 0 ? ` (+${end.dayOffset}d)` : '';
+      return `${timeStr} – ${endFormatted}${dayTag} · ${durStr}`;
+    }
+    return `${timeStr} · ${durStr}`;
+  }
+  if (timeStr) return timeStr;
+  if (durStr) return `All day · ${durStr}`;
+  return 'All day';
+}
+
+/**
+ * Parses CSV or free-text duration values:
+ * "90", "90m", "1h 30m", "1.5h", "1:30" -> minutes (or null if empty/invalid).
+ */
+export function parseDurationToMinutes(raw: string | null | undefined): number | null {
+  const trimmed = (raw || '').trim().toLowerCase();
+  if (!trimmed) return null;
+
+  // Plain number = minutes
+  if (/^\d+$/.test(trimmed)) {
+    return normalizeDurationMinutes(Number(trimmed));
+  }
+
+  // HH:MM style e.g. "1:30"
+  const colonMatch = trimmed.match(/^(\d{1,3}):(\d{1,2})$/);
+  if (colonMatch) {
+    const h = Number(colonMatch[1]);
+    const m = Number(colonMatch[2]);
+    if (m >= 0 && m < 60) {
+      return normalizeDurationMinutes(h * 60 + m);
+    }
+  }
+
+  // Decimal hours e.g. "1.5h" or "2.5 hours"
+  const decHoursMatch = trimmed.match(/^(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)$/);
+  if (decHoursMatch) {
+    return normalizeDurationMinutes(Math.round(Number(decHoursMatch[1]) * 60));
+  }
+
+  // Explicit minutes e.g. "45m" or "45 min" or "45 minutes"
+  const minsOnlyMatch = trimmed.match(/^(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes)$/);
+  if (minsOnlyMatch) {
+    return normalizeDurationMinutes(Math.round(Number(minsOnlyMatch[1])));
+  }
+
+  // Compound "1h 30m", "2 hours 15 mins"
+  const compoundMatch = trimmed.match(
+    /^(\d+)\s*(?:h|hr|hrs|hour|hours)\s*(\d+)\s*(?:m|min|mins|minute|minutes)?$/
+  );
+  if (compoundMatch) {
+    return normalizeDurationMinutes(Number(compoundMatch[1]) * 60 + Number(compoundMatch[2]));
+  }
+
+  return null;
+}
+
