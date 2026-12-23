@@ -30,6 +30,7 @@ interface AdminUsersViewProps {
   onTripsChanged?: (deletedClientId?: string) => Promise<void> | void;
   onDownloadTripBackup?: (clientId: string, title: string) => Promise<void> | void;
   onUnauthorized: () => void;
+  onVpnBlocked?: () => void;
 }
 
 const EVENT_DAY_PRESETS = [
@@ -72,6 +73,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
   onTripsChanged,
   onDownloadTripBackup,
   onUnauthorized,
+  onVpnBlocked,
 }) => {
   const { isOnline } = useNetworkStatus();
   const [users, setUsers] = useState<LocalUser[]>([]);
@@ -123,6 +125,10 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         return;
       }
       const data = await res.json();
+      if (res.status === 403 && data?.code === 'ADMIN_VPN_REQUIRED') {
+        onVpnBlocked?.();
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || 'Failed to load users.');
       setUsers(data.users || []);
     } catch (err: unknown) {
@@ -130,7 +136,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [token, isOnline, onUnauthorized]);
+  }, [token, isOnline, onUnauthorized, onVpnBlocked]);
 
   const loadAdminTrips = useCallback(async () => {
     if (!isOnline) {
@@ -147,6 +153,10 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         return;
       }
       const data = await res.json();
+      if (res.status === 403 && data?.code === 'ADMIN_VPN_REQUIRED') {
+        onVpnBlocked?.();
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || 'Failed to load trips.');
       setAdminTrips(data.trips || []);
     } catch (err: unknown) {
@@ -154,7 +164,7 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
     } finally {
       setTripsLoading(false);
     }
-  }, [token, isOnline, onUnauthorized]);
+  }, [token, isOnline, onUnauthorized, onVpnBlocked]);
 
   useEffect(() => {
     setEventDayBg(calendarSettings.eventDayBg);
@@ -199,6 +209,10 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         return;
       }
       const data = await res.json();
+      if (res.status === 403 && data?.code === 'ADMIN_VPN_REQUIRED') {
+        onVpnBlocked?.();
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || 'Failed to save calendar colors.');
       setEventDayBg(data.settings.eventDayBg);
       setTripDayBg(data.settings.tripDayBg);
@@ -247,6 +261,10 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         return;
       }
       const data = await res.json();
+      if (res.status === 403 && data?.code === 'ADMIN_VPN_REQUIRED') {
+        onVpnBlocked?.();
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || 'Failed to create user.');
       setName('');
       setEmail('');
@@ -280,6 +298,10 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         return;
       }
       const data = await res.json();
+      if (res.status === 403 && data?.code === 'ADMIN_VPN_REQUIRED') {
+        onVpnBlocked?.();
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || 'Failed to update role.');
       setNotice(`Updated ${target.email} role to ${nextRole}.`);
       await loadUsers();
@@ -313,6 +335,10 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         return;
       }
       const data = await res.json();
+      if (res.status === 403 && data?.code === 'ADMIN_VPN_REQUIRED') {
+        onVpnBlocked?.();
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || 'Failed to reset password.');
       setResetUserId(null);
       setResetPasswordValue('');
@@ -338,6 +364,10 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         return;
       }
       const data = await res.json();
+      if (res.status === 403 && data?.code === 'ADMIN_VPN_REQUIRED') {
+        onVpnBlocked?.();
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || 'Failed to delete user.');
       setPendingDeleteUser(null);
       setNotice(`Deleted user ${target.email}.`);
@@ -371,6 +401,10 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         return;
       }
       const data = await res.json();
+      if (res.status === 403 && data?.code === 'ADMIN_VPN_REQUIRED') {
+        onVpnBlocked?.();
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || 'Failed to update trip archive state.');
       setNotice(
         archived
@@ -400,6 +434,10 @@ export const AdminUsersView: React.FC<AdminUsersViewProps> = ({
         return;
       }
       const data = await res.json();
+      if (res.status === 403 && data?.code === 'ADMIN_VPN_REQUIRED') {
+        onVpnBlocked?.();
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || 'Failed to delete trip.');
       setNotice(`Permanently deleted trip "${target.title}" and all associated media.`);
       await loadAdminTrips();

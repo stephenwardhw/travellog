@@ -5,7 +5,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import type { AuthSession } from '../types/journal';
 
 interface AuthGateProps {
-  onAuthenticated: (session: AuthSession) => void;
+  onAuthenticated: (session: AuthSession, adminNetworkAllowed?: boolean) => void;
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
@@ -48,7 +48,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onAuthenticated }) => {
       if (!res.ok) {
         throw new Error(data?.error || 'Authentication failed.');
       }
-      onAuthenticated({ token: data.token, user: data.user });
+      onAuthenticated(
+        { token: data.token, user: data.user },
+        typeof data?.adminNetworkAllowed === 'boolean' ? data.adminNetworkAllowed : false
+      );
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {

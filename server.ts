@@ -23,6 +23,11 @@ import {
   users,
 } from './src/db/schema.ts';
 import { type AuthRequest, requireAdmin, requireAuth } from './src/middleware/auth.ts';
+import {
+  isRequestFromAdminVpn,
+  parseTrustProxySetting,
+  requireAdminVpn,
+} from './src/lib/vpnGuard.ts';
 import { hashPassword, signSessionToken, verifyPassword } from './src/lib/localAuth.ts';
 import {
   countLocalAdmins,
@@ -335,7 +340,9 @@ function readServerBuildInfo(): { buildNumber: number; version: string; builtAt:
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', parseTrustProxySetting(process.env.TRUST_PROXY));
   app.use(express.json({ limit: '10mb' }));
+  app.use('/api/admin', requireAdminVpn);
 
   app.get('/api/health', (_req, res) => {
     const buildInfo = readServerBuildInfo();
@@ -392,7 +399,11 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auth/bootstrap', async (req, res) => {
+  app.get('/api/auth/admin-access', (req, res) => {
+    res.json({ allowed: isRequestFromAdminVpn(req) });
+  });
+
+  app.post('/api/auth/bootstrap', requireAdminVpn, async (req, res) => {
     try {
       const hasAdmin = await hasConfiguredAdmin();
       if (hasAdmin) {
@@ -435,7 +446,11 @@ async function startServer() {
       }
 
       const token = signSessionToken(user);
-      res.status(201).json({ token, user });
+      res.status(201).json({
+        token,
+        user,
+        adminNetworkAllowed: isRequestFromAdminVpn(req),
+      });
     } catch (error) {
       console.error('Bootstrap admin failed:', error);
       res.status(500).json({ error: 'Failed to create administrator account.' });
@@ -466,7 +481,11 @@ async function startServer() {
         createdAt: found.createdAt,
       };
       const token = signSessionToken(safeUser);
-      res.json({ token, user: safeUser });
+      res.json({
+        token,
+        user: safeUser,
+        adminNetworkAllowed: isRequestFromAdminVpn(req),
+      });
     } catch (error) {
       console.error('Login failed:', error);
       res.status(500).json({ error: 'Sign-in failed. Please try again.' });
@@ -474,7 +493,10 @@ async function startServer() {
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
-    res.json({ user: req.user });
+    res.json({
+      user: req.user,
+      adminNetworkAllowed: isRequestFromAdminVpn(req),
+    });
   });
 
   async function buildIcalSettingsPayload(userId: number, settings: {
