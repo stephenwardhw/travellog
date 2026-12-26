@@ -3,14 +3,18 @@ import {
   BedDouble,
   CalendarPlus,
   CheckCircle2,
+  CheckSquare,
   ChevronRight,
   Clock,
   FileText,
   Image as ImageIcon,
   MapPin,
+  Minus,
   Navigation,
   Plus,
+  X,
 } from 'lucide-react';
+import { formatDayShiftLabel, shiftIsoDate } from '../lib/dateShift';
 import { ensureDisplayHtml, sanitizeHtml } from '../lib/htmlSanitizer';
 import { computeEndTimeHHMM, formatDuration } from '../lib/timeUtils';
 import { WeatherForecastStrip } from './WeatherForecastStrip';
@@ -44,6 +48,7 @@ interface AgendaViewProps {
   onAddStop: (defaultDate?: string) => void;
   onAddBooking?: (defaultDate?: string) => void;
   onOpenCsvImport: () => void;
+  onBulkShiftEvents?: (clientIds: string[], deltaDays: number) => Promise<void>;
 }
 
 const LocalThumb: React.FC<{
@@ -120,9 +125,49 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   onAddStop,
   onAddBooking,
   onOpenCsvImport,
+  onBulkShiftEvents,
 }) => {
   const [filter, setFilter] = useState<'upcoming' | 'all' | 'journaled'>('upcoming');
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [dayOffsetInput, setDayOffsetInput] = useState('0');
+  const [isMovingSelected, setIsMovingSelected] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
   const todayIso = new Date().toISOString().slice(0, 10);
+
+  // Reset bulk selection (always defaults to off) when switching trips or losing edit access
+  useEffect(() => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setDayOffsetInput('0');
+    setMoveError(null);
+  }, [trip?.clientId, canEdit]);
+
+  // Prune any selected IDs that no longer exist in this trip
+  useEffect(() => {
+    if (selectedIds.size === 0) return;
+    const validIds = new Set(events.map((e) => e.clientId));
+    let changed = false;
+    const next = new Set<string>();
+    for (const id of selectedIds) {
+      if (validIds.has(id)) {
+        next.add(id);
+      } else {
+        changed = true;
+      }
+    }
+    if (changed) {
+      setSelectedIds(next);
+    }
+  }, [events, selectedIds]);
+
+  const parsedDayOffset = useMemo(() => {
+    const trimmed = dayOffsetInput.trim();
+    if (!/^[+-]?\d+$/.test(trimmed)) return null;
+    const num = Number(trimmed);
+    if (!Number.isSafeInteger(num) || Math.abs(num) > 3650) return null;
+    return num;
+  }, [dayOffsetInput]);
 
   const sortedEvents = useMemo(() => {
     const copy = [...events].sort((a, b) => {
@@ -164,6 +209,76 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     }
     return Array.from(map.entries());
   }, [sortedEvents]);
+
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setDayOffsetInput('0');
+    setMoveError(null);
+  };
+
+  const toggleEventSelection = (clientId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(clientId)) {
+        next.delete(clientId);
+      } else {
+        next.add(clientId);
+      }
+      return next;
+    });
+    setMoveError(null);
+  };
+
+  const toggleDaySelection = (dayEvents: EventRecord[]) => {
+    const allSelected = dayEvents.length > 0 && dayEvents.every((ev) => selectedIds.has(ev.clientId));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const ev of dayEvents) {
+        if (allSelected) {
+          next.delete(ev.clientId);
+        } else {
+          next.add(ev.clientId);
+        }
+      }
+      return next;
+    });
+    setMoveError(null);
+  };
+
+  const selectAllVisible = () => {
+    setSelectedIds(new Set(sortedEvents.map((ev) => ev.clientId)));
+    setMoveError(null);
+  };
+
+  const stepDayOffset = (delta: number) => {
+    const current = parsedDayOffset ?? 0;
+    const next = Math.max(-3650, Math.min(3650, current + delta));
+    setDayOffsetInput(String(next));
+    setMoveError(null);
+  };
+
+  const handleConfirmBulkMove = async () => {
+    if (!onBulkShiftEvents) return;
+    if (selectedIds.size === 0) {
+      setMoveError('Select at least one stop to move.');
+      return;
+    }
+    if (parsedDayOffset === null || parsedDayOffset === 0) {
+      setMoveError('Enter a non-zero number of days (e.g., 2 or -1).');
+      return;
+    }
+    setIsMovingSelected(true);
+    setMoveError(null);
+    try {
+      await onBulkShiftEvents(Array.from(selectedIds), parsedDayOffset);
+      exitSelectionMode();
+    } catch (err: unknown) {
+      setMoveError(err instanceof Error ? err.message : 'Unable to move selected stops.');
+    } finally {
+      setIsMovingSelected(false);
+    }
+  };
 
   if (!trip) {
     return (
@@ -245,6 +360,28 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
             </button>
           </div>
 
+          {canEdit && events.length > 0 && onBulkShiftEvents && (
+            <button
+              type="button"
+              onClick={() => {
+                if (selectionMode) {
+                  exitSelectionMode();
+                } else {
+                  setSelectionMode(true);
+                  setMoveError(null);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 min-h-[40px] transition-colors ${
+                selectionMode
+                  ? 'border-teal-700 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <CheckSquare className="w-3.5 h-3.5" />
+              {selectionMode ? 'Cancel Select' : 'Select Stops'}
+            </button>
+          )}
+
           {canEdit && onAddBooking && (
             <button
               type="button"
@@ -268,6 +405,114 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
           )}
         </div>
       </div>
+
+      {selectionMode && canEdit && onBulkShiftEvents && (
+        <div className="rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3.5 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <span className="font-semibold text-slate-900 tabular-nums">
+                {selectedIds.size} {selectedIds.size === 1 ? 'stop' : 'stops'} selected
+              </span>
+              <span aria-hidden="true" className="text-slate-300">|</span>
+              <button
+                type="button"
+                onClick={selectAllVisible}
+                disabled={sortedEvents.length === 0}
+                className="font-medium text-teal-800 hover:underline disabled:opacity-40"
+              >
+                Select shown ({sortedEvents.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                disabled={selectedIds.size === 0}
+                className="font-medium text-slate-600 hover:underline disabled:opacity-40"
+              >
+                Clear
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="bulk-shift-days-input"
+                className="text-xs font-medium text-slate-700 whitespace-nowrap"
+              >
+                Move by
+              </label>
+              <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => stepDayOffset(-1)}
+                  aria-label="Decrease days by 1"
+                  className="px-2.5 py-2 text-slate-600 hover:bg-slate-100 border-r border-slate-200"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <input
+                  id="bulk-shift-days-input"
+                  type="number"
+                  step={1}
+                  min={-3650}
+                  max={3650}
+                  value={dayOffsetInput}
+                  onChange={(e) => {
+                    setDayOffsetInput(e.target.value);
+                    setMoveError(null);
+                  }}
+                  className="w-20 px-2 py-1.5 text-center text-xs font-semibold text-slate-900 tabular-nums focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => stepDayOffset(1)}
+                  aria-label="Increase days by 1"
+                  className="px-2.5 py-2 text-slate-600 hover:bg-slate-100 border-l border-slate-200"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <span className="text-xs text-slate-600">
+                {parsedDayOffset !== null && Math.abs(parsedDayOffset) === 1 ? 'day' : 'days'}
+              </span>
+
+              <button
+                type="button"
+                onClick={handleConfirmBulkMove}
+                disabled={
+                  isMovingSelected ||
+                  selectedIds.size === 0 ||
+                  parsedDayOffset === null ||
+                  parsedDayOffset === 0
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap min-h-[36px]"
+              >
+                {isMovingSelected
+                  ? 'Moving...'
+                  : parsedDayOffset && selectedIds.size > 0
+                  ? `Move ${formatDayShiftLabel(parsedDayOffset)}`
+                  : 'Move Selected'}
+              </button>
+
+              <button
+                type="button"
+                onClick={exitSelectionMode}
+                aria-label="Exit selection mode"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 min-h-[36px]"
+              >
+                <X className="w-3.5 h-3.5" />
+                Done
+              </button>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-600">
+            Select stops below (or use a day&apos;s checkbox), enter a positive or negative number of days, and apply. You can undo the last move immediately afterward.
+          </p>
+
+          {moveError && (
+            <p className="text-xs font-medium text-red-700">{moveError}</p>
+          )}
+        </div>
+      )}
 
       <WeatherForecastStrip
         trip={trip}
@@ -469,23 +714,48 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
             const isPast = dateStr < todayIso;
             return (
               <section key={dateStr} className="space-y-2.5">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                  <h3 className="text-sm font-semibold text-slate-900 tabular-nums">
-                    {formatHeadingDate(dateStr)}
-                    {dateStr === todayIso && (
-                      <span className="ml-2 text-xs font-medium text-teal-700">· Today</span>
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2 gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {selectionMode && canEdit && (
+                      <input
+                        type="checkbox"
+                        checked={
+                          dayEvents.length > 0 &&
+                          dayEvents.every((ev) => selectedIds.has(ev.clientId))
+                        }
+                        onChange={() => toggleDaySelection(dayEvents)}
+                        aria-label={`Select all stops on ${formatHeadingDate(dateStr)}`}
+                        className="w-4 h-4 rounded border-slate-300 accent-teal-700 cursor-pointer shrink-0"
+                      />
                     )}
-                    {isPast && (
-                      <span className="ml-2 text-xs font-normal text-slate-400">· Past</span>
-                    )}
-                  </h3>
-                  {canEdit && (
+                    <h3 className="text-sm font-semibold text-slate-900 tabular-nums">
+                      {formatHeadingDate(dateStr)}
+                      {dateStr === todayIso && (
+                        <span className="ml-2 text-xs font-medium text-teal-700">· Today</span>
+                      )}
+                      {isPast && (
+                        <span className="ml-2 text-xs font-normal text-slate-400">· Past</span>
+                      )}
+                    </h3>
+                  </div>
+                  {canEdit && !selectionMode && (
                     <button
                       type="button"
                       onClick={() => onAddStop(dateStr)}
                       className="text-xs font-medium text-teal-700 hover:text-teal-800 whitespace-nowrap"
                     >
                       + Add on this day
+                    </button>
+                  )}
+                  {selectionMode && canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => toggleDaySelection(dayEvents)}
+                      className="text-xs font-medium text-teal-700 hover:text-teal-800 whitespace-nowrap"
+                    >
+                      {dayEvents.every((ev) => selectedIds.has(ev.clientId))
+                        ? 'Unselect day'
+                        : 'Select day'}
                     </button>
                   )}
                 </div>
@@ -499,23 +769,53 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                       evPhotos.some((p) => p.syncStatus === 'pending') ||
                       evPdfs.some((p) => p.syncStatus === 'pending');
 
+                    const isSelected = selectionMode && selectedIds.has(ev.clientId);
+                    const previewDate =
+                      isSelected && parsedDayOffset !== null && parsedDayOffset !== 0
+                        ? shiftIsoDate(ev.eventDate, parsedDayOffset)
+                        : null;
+
                     return (
                       <div
                         key={ev.clientId}
-                        role="button"
+                        role={selectionMode ? 'checkbox' : 'button'}
+                        aria-checked={selectionMode ? isSelected : undefined}
                         tabIndex={0}
                         onClick={(e) => {
-                          if ((e.target as HTMLElement).closest('a')) return;
+                          if ((e.target as HTMLElement).closest('a, input, button')) return;
+                          if (selectionMode && canEdit) {
+                            toggleEventSelection(ev.clientId);
+                            return;
+                          }
                           onSelectEvent(ev);
                         }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
+                            if (selectionMode && canEdit) {
+                              toggleEventSelection(ev.clientId);
+                              return;
+                            }
                             onSelectEvent(ev);
                           }
                         }}
-                        className="w-full text-left p-4 sm:p-5 hover:bg-slate-50/80 transition-colors flex items-start justify-between gap-4 min-h-[64px] cursor-pointer"
+                        className={`w-full text-left p-4 sm:p-5 transition-colors flex items-start justify-between gap-4 min-h-[64px] cursor-pointer ${
+                          isSelected
+                            ? 'bg-teal-50/70 hover:bg-teal-50'
+                            : 'hover:bg-slate-50/80'
+                        }`}
                       >
+                        {selectionMode && canEdit && (
+                          <div className="pt-0.5 shrink-0">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleEventSelection(ev.clientId)}
+                              aria-label={`Select stop ${ev.location}`}
+                              className="w-4 h-4 rounded border-slate-300 accent-teal-700 cursor-pointer"
+                            />
+                          </div>
+                        )}
                         <div className="min-w-0 flex-1 space-y-1.5">
                           <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums flex-wrap">
                             <span>
@@ -566,6 +866,14 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                                 </span>
                               </>
                             )}
+                            {previewDate && previewDate !== ev.eventDate && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-semibold text-teal-800">
+                                  → {previewDate}
+                                </span>
+                              </>
+                            )}
                           </div>
 
                           <h4 className="text-base font-semibold text-slate-900 truncate">
@@ -610,7 +918,9 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                           )}
                         </div>
 
-                        <ChevronRight className="w-5 h-5 text-slate-400 shrink-0 mt-1" />
+                        {!selectionMode && (
+                          <ChevronRight className="w-5 h-5 text-slate-400 shrink-0 mt-1" />
+                        )}
                       </div>
                     );
                   })}

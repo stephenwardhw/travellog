@@ -18,12 +18,14 @@ import {
   Map as MapIcon,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search as SearchIcon,
   Share2,
   Users,
   Wallet,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { offlineDb } from './lib/offlineDb';
 import { useNetworkStatus } from './lib/network';
@@ -85,6 +87,28 @@ function makeId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+interface LastMoveUndoSnapshot {
+  id: string;
+  tripClientId: string;
+  tripTitle: string;
+  summary: string;
+  previousTrip?: {
+    clientId: string;
+    startDate: string;
+    endDate: string;
+  };
+  previousEvents: Array<{
+    clientId: string;
+    eventDate: string;
+  }>;
+  previousBookings: Array<{
+    clientId: string;
+    checkInDate: string;
+    checkOutDate: string;
+  }>;
+  createdAt: string;
+}
+
 export default function App() {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -108,6 +132,8 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [lastMoveUndo, setLastMoveUndo] = useState<LastMoveUndoSnapshot | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
   const [calendarSettings, setCalendarSettings] = useState<CalendarThemeSettings>(
     DEFAULT_CALENDAR_SETTINGS
   );
@@ -192,6 +218,7 @@ export default function App() {
       savedWifiOnly,
       savedSyncAt,
       savedCalendarSettings,
+      savedUndoSnapshot,
     ] = await Promise.all([
       offlineDb.getAllTrips(),
       offlineDb.getAllEvents(),
@@ -205,6 +232,7 @@ export default function App() {
       offlineDb.getMeta<boolean>('wifiOnlySync'),
       offlineDb.getMeta<string>('lastSyncAt'),
       offlineDb.getMeta<CalendarThemeSettings>('calendarSettings'),
+      offlineDb.getMeta<LastMoveUndoSnapshot | null>('lastMoveUndo'),
     ]);
 
     const sortedTrips = [...allTrips].sort((a, b) => b.startDate.localeCompare(a.startDate));
@@ -227,6 +255,11 @@ export default function App() {
     if (savedCalendarSettings?.eventDayBg && savedCalendarSettings?.tripDayBg) {
       setCalendarSettings(savedCalendarSettings);
     }
+    if (savedUndoSnapshot?.id && Array.isArray(savedUndoSnapshot.previousEvents)) {
+      setLastMoveUndo(savedUndoSnapshot);
+    } else {
+      setLastMoveUndo(null);
+    }
 
     setActiveTripClientId((prev) => {
       if (prev && sortedTrips.some((t) => t.clientId === prev)) {
@@ -241,8 +274,10 @@ export default function App() {
 
   const handleSignOut = useCallback(async () => {
     await offlineDb.setMeta('authSession', null);
+    await offlineDb.setMeta('lastMoveUndo', null);
     setSession(null);
     setAdminNetworkAllowed(false);
+    setLastMoveUndo(null);
     setView('agenda');
   }, []);
 
@@ -664,6 +699,8 @@ export default function App() {
 
     let shiftedEventCount = 0;
     let shiftedBookingCount = 0;
+    const undoEvents: Array<{ clientId: string; eventDate: string }> = [];
+    const undoBookings: Array<{ clientId: string; checkInDate: string; checkOutDate: string }> = [];
 
     if (editingTrip && dateShift && dateShift.deltaDays !== 0) {
       if (dateShift.adjustEvents) {
@@ -674,6 +711,7 @@ export default function App() {
         for (const ev of tripEvents) {
           const nextDate = shiftIsoDate(ev.eventDate, dateShift.deltaDays);
           if (nextDate !== ev.eventDate) {
+            undoEvents.push({ clientId: ev.clientId, eventDate: ev.eventDate });
             await offlineDb.putEvent({
               ...ev,
               eventDate: nextDate,
@@ -699,6 +737,11 @@ export default function App() {
           const nextCheckIn = shiftIsoDate(bk.checkInDate, dateShift.deltaDays);
           const nextCheckOut = shiftIsoDate(bk.checkOutDate, dateShift.deltaDays);
           if (nextCheckIn !== bk.checkInDate || nextCheckOut !== bk.checkOutDate) {
+            undoBookings.push({
+              clientId: bk.clientId,
+              checkInDate: bk.checkInDate,
+              checkOutDate: bk.checkOutDate,
+            });
             await offlineDb.putBooking({
               ...bk,
               checkInDate: nextCheckIn,
@@ -716,7 +759,10 @@ export default function App() {
         }
       }
 
-      if (shiftedEventCount > 0 || shiftedBookingCount > 0) {
+      const tripDatesChanged =
+        editingTrip.startDate !== record.startDate || editingTrip.endDate !== record.endDate;
+
+      if (shiftedEventCount > 0 || shiftedBookingCount > 0 || tripDatesChanged) {
         const parts: string[] = [];
         if (shiftedEventCount > 0) {
           parts.push(`${shiftedEventCount} ${shiftedEventCount === 1 ? 'stop' : 'stops'}`);
@@ -724,9 +770,29 @@ export default function App() {
         if (shiftedBookingCount > 0) {
           parts.push(`${shiftedBookingCount} ${shiftedBookingCount === 1 ? 'stay' : 'stays'}`);
         }
-        setSyncNotice(
-          `Rescheduled trip (${formatDayShiftLabel(dateShift.deltaDays)}): shifted ${parts.join(' and ')}.`
-        );
+        const summary =
+          parts.length > 0
+            ? `Rescheduled trip (${formatDayShiftLabel(dateShift.deltaDays)}): shifted ${parts.join(' and ')}`
+            : `Updated trip dates (${formatDayShiftLabel(dateShift.deltaDays)})`;
+        const snapshot: LastMoveUndoSnapshot = {
+          id: makeId(),
+          tripClientId: record.clientId,
+          tripTitle: record.title,
+          summary,
+          previousTrip: tripDatesChanged
+            ? {
+                clientId: editingTrip.clientId,
+                startDate: editingTrip.startDate,
+                endDate: editingTrip.endDate,
+              }
+            : undefined,
+          previousEvents: undoEvents,
+          previousBookings: undoBookings,
+          createdAt: now,
+        };
+        await offlineDb.setMeta('lastMoveUndo', snapshot);
+        setLastMoveUndo(snapshot);
+        setSyncNotice(`${summary}.`);
       }
     }
 
@@ -1103,6 +1169,170 @@ export default function App() {
     });
     await loadFromLocalDb();
     triggerSync();
+  };
+
+  const handleBulkShiftEvents = async (clientIds: string[], deltaDays: number) => {
+    if (!Number.isInteger(deltaDays) || deltaDays === 0) {
+      throw new Error('Enter a non-zero whole number of days.');
+    }
+    if (Math.abs(deltaDays) > 3650) {
+      throw new Error('Day shift must be within ±3,650 days.');
+    }
+    if (!activeTrip || !canEditTripById(activeTrip.clientId)) {
+      throw new Error('This trip cannot be edited.');
+    }
+
+    const uniqueIds = Array.from(new Set(clientIds));
+    const now = new Date().toISOString();
+    const undoEvents: Array<{ clientId: string; eventDate: string }> = [];
+    let movedSelectedEvent: EventRecord | null = null;
+
+    for (const id of uniqueIds) {
+      const existing = await offlineDb.getEventRaw(id);
+      if (!existing || existing.deletedAt || existing.tripClientId !== activeTrip.clientId) {
+        continue;
+      }
+      const nextDate = shiftIsoDate(existing.eventDate, deltaDays);
+      if (nextDate === existing.eventDate) {
+        continue;
+      }
+      undoEvents.push({ clientId: existing.clientId, eventDate: existing.eventDate });
+      const updated: EventRecord = {
+        ...existing,
+        eventDate: nextDate,
+        updatedAt: now,
+        syncStatus: 'pending',
+      };
+      await offlineDb.putEvent(updated);
+      await offlineDb.enqueue({
+        type: 'event_upsert',
+        clientId: updated.clientId,
+        createdAt: now,
+      });
+      if (selectedEvent?.clientId === updated.clientId) {
+        movedSelectedEvent = updated;
+      }
+    }
+
+    if (undoEvents.length === 0) {
+      throw new Error('No selected stops had valid dates to move.');
+    }
+
+    const summary = `Moved ${undoEvents.length} ${
+      undoEvents.length === 1 ? 'stop' : 'stops'
+    } by ${formatDayShiftLabel(deltaDays)}`;
+    const snapshot: LastMoveUndoSnapshot = {
+      id: makeId(),
+      tripClientId: activeTrip.clientId,
+      tripTitle: activeTrip.title,
+      summary,
+      previousEvents: undoEvents,
+      previousBookings: [],
+      createdAt: now,
+    };
+
+    await offlineDb.setMeta('lastMoveUndo', snapshot);
+    setLastMoveUndo(snapshot);
+    if (movedSelectedEvent) {
+      setSelectedEvent(movedSelectedEvent);
+    }
+    setSyncNotice(`${summary}.`);
+    await loadFromLocalDb();
+    triggerSync();
+  };
+
+  const handleUndoLastMove = async () => {
+    if (!lastMoveUndo || undoBusy) return;
+    if (!canEditTripById(lastMoveUndo.tripClientId)) {
+      setSyncNotice('You no longer have permission to edit that trip.');
+      return;
+    }
+
+    const snapshot = lastMoveUndo;
+    setUndoBusy(true);
+    try {
+      const now = new Date().toISOString();
+      let restoredCount = 0;
+      let restoredSelectedEvent: EventRecord | null = null;
+
+      if (snapshot.previousTrip) {
+        const rawTrip = await offlineDb.getTripRaw(snapshot.previousTrip.clientId);
+        if (rawTrip && !rawTrip.deletedAt) {
+          await offlineDb.putTrip({
+            ...rawTrip,
+            startDate: snapshot.previousTrip.startDate,
+            endDate: snapshot.previousTrip.endDate,
+            updatedAt: now,
+            syncStatus: 'pending',
+          });
+          await offlineDb.enqueue({
+            type: 'trip_upsert',
+            clientId: rawTrip.clientId,
+            createdAt: now,
+          });
+          restoredCount++;
+        }
+      }
+
+      for (const prev of snapshot.previousEvents) {
+        const rawEv = await offlineDb.getEventRaw(prev.clientId);
+        if (!rawEv || rawEv.deletedAt) continue;
+        const restored: EventRecord = {
+          ...rawEv,
+          eventDate: prev.eventDate,
+          updatedAt: now,
+          syncStatus: 'pending',
+        };
+        await offlineDb.putEvent(restored);
+        await offlineDb.enqueue({
+          type: 'event_upsert',
+          clientId: restored.clientId,
+          createdAt: now,
+        });
+        if (selectedEvent?.clientId === restored.clientId) {
+          restoredSelectedEvent = restored;
+        }
+        restoredCount++;
+      }
+
+      for (const prevBk of snapshot.previousBookings) {
+        const rawBk = await offlineDb.getBookingRaw(prevBk.clientId);
+        if (!rawBk || rawBk.deletedAt) continue;
+        await offlineDb.putBooking({
+          ...rawBk,
+          checkInDate: prevBk.checkInDate,
+          checkOutDate: prevBk.checkOutDate,
+          updatedAt: now,
+          syncStatus: 'pending',
+        });
+        await offlineDb.enqueue({
+          type: 'booking_upsert',
+          clientId: rawBk.clientId,
+          createdAt: now,
+        });
+        restoredCount++;
+      }
+
+      await offlineDb.setMeta('lastMoveUndo', null);
+      setLastMoveUndo(null);
+      if (restoredSelectedEvent) {
+        setSelectedEvent(restoredSelectedEvent);
+      }
+      setSyncNotice(
+        restoredCount > 0
+          ? `Undid: ${snapshot.summary}.`
+          : 'Nothing left to restore for the last change.'
+      );
+      await loadFromLocalDb();
+      triggerSync();
+    } finally {
+      setUndoBusy(false);
+    }
+  };
+
+  const handleDismissUndo = async () => {
+    await offlineDb.setMeta('lastMoveUndo', null);
+    setLastMoveUndo(null);
   };
 
   const handleSaveBooking = async (data: {
@@ -2477,6 +2707,39 @@ export default function App() {
           </div>
         )}
 
+        {lastMoveUndo && view !== 'archived' && view !== 'admin' && (
+          <div className="mb-6 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-800">
+            <div className="flex items-center gap-2 min-w-0">
+              <RotateCcw className="w-4 h-4 text-teal-700 shrink-0" />
+              <span className="truncate">
+                <strong className="font-semibold text-slate-900">{lastMoveUndo.summary}</strong>
+                {activeTrip && lastMoveUndo.tripClientId !== activeTrip.clientId && (
+                  <span className="text-slate-600"> · {lastMoveUndo.tripTitle}</span>
+                )}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={undoBusy}
+                onClick={() => handleUndoLastMove()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white hover:bg-teal-800 disabled:opacity-50 min-h-[32px]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {undoBusy ? 'Undoing...' : 'Undo'}
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss undo notice"
+                onClick={() => handleDismissUndo()}
+                className="rounded-lg border border-teal-200 bg-white p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-50 min-h-[32px] min-w-[32px] flex items-center justify-center"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {view === 'agenda' && (
           <AgendaView
             trip={activeTrip}
@@ -2508,6 +2771,7 @@ export default function App() {
             onAddStop={(date) => openNewStop(date)}
             onAddBooking={(date) => openNewBooking(date)}
             onOpenCsvImport={() => setCsvModalOpen(true)}
+            onBulkShiftEvents={handleBulkShiftEvents}
           />
         )}
 
